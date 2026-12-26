@@ -1,0 +1,190 @@
+import SwiftUI
+
+struct VaultAlbumsView: View {
+    @EnvironmentObject var vault: VaultStore
+
+    @State private var showCreateAlbumAlert: Bool = false
+    @State private var newAlbumName: String = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("My Albums") {
+                    NavigationLink {
+                        VaultLibraryView(title: "Recents", filterItems: vault.activeItems, embedInNavigationStack: false)
+                    } label: {
+                        albumRow(title: "Recents", count: vault.activeItems.count, symbol: "clock.fill", color: .blue)
+                    }
+
+                    NavigationLink {
+                        VaultLibraryView(title: "Favorites", filterItems: vault.favoriteItems, embedInNavigationStack: false)
+                    } label: {
+                        albumRow(title: "Favorites", count: vault.favoriteItems.count, symbol: "heart.fill", color: .pink)
+                    }
+
+                    ForEach(vault.manifest.albums) { album in
+                        let albumItems = vault.items(in: album)
+                        NavigationLink {
+                            VaultLibraryView(title: album.name, filterItems: albumItems, targetAlbumId: album.id, embedInNavigationStack: false)
+                        } label: {
+                            albumRow(title: album.name, count: albumItems.count, symbol: "folder.fill", color: .indigo)
+                        }
+                    }
+                    .onDelete { offsets in
+                        for idx in offsets {
+                            vault.deleteAlbum(vault.manifest.albums[idx])
+                        }
+                    }
+                }
+
+                Section("Media Types") {
+                    let photos = vault.activeItems.filter { $0.mediaType == .photo }
+                    let videos = vault.activeItems.filter { $0.mediaType == .video }
+
+                    NavigationLink {
+                        VaultLibraryView(title: "Photos", filterItems: photos, embedInNavigationStack: false)
+                    } label: {
+                        albumRow(title: "Photos", count: photos.count, symbol: "photo", color: .teal)
+                    }
+
+                    NavigationLink {
+                        VaultLibraryView(title: "Videos", filterItems: videos, embedInNavigationStack: false)
+                    } label: {
+                        albumRow(title: "Videos", count: videos.count, symbol: "video", color: .purple)
+                    }
+                }
+
+                Section("Utilities") {
+                    NavigationLink {
+                        RecentlyDeletedView()
+                            .environmentObject(vault)
+                    } label: {
+                        albumRow(title: "Recently Deleted", count: vault.deletedItems.count, symbol: "trash", color: .red)
+                    }
+                }
+            }
+            .navigationTitle("Albums")
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showCreateAlbumAlert = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    Button {
+                        vault.lock()
+                    } label: {
+                        Image(systemName: "lock.fill")
+                    }
+                }
+            }
+            .alert("New Album", isPresented: $showCreateAlbumAlert) {
+                TextField("Album Name", text: $newAlbumName)
+                Button("Cancel", role: .cancel) { newAlbumName = "" }
+                Button("Create") {
+                    vault.createAlbum(name: newAlbumName)
+                    newAlbumName = ""
+                }
+            }
+        }
+    }
+
+    private func albumRow(title: String, count: Int, symbol: String, color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundColor(color)
+                .frame(width: 26)
+            Text(title)
+            Spacer()
+            Text("\(count)")
+                .foregroundColor(.secondary)
+        }
+    }
+}
+
+struct RecentlyDeletedView: View {
+    @EnvironmentObject var vault: VaultStore
+    @State private var showEmptyConfirm: Bool = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+
+    var body: some View {
+        Group {
+            if vault.deletedItems.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "trash")
+                        .font(.largeTitle)
+                        .foregroundColor(.secondary)
+                    Text("Recently Deleted is Empty")
+                        .font(.headline)
+                    Text("Deleted items remain here for 30 days before permanent removal.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 2) {
+                        ForEach(vault.deletedItems) { item in
+                            ZStack(alignment: .bottom) {
+                                if let thumb = vault.thumbnail(for: item) {
+                                    Image(uiImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .aspectRatio(1, contentMode: .fill)
+                                        .clipped()
+                                } else {
+                                    Color(.secondarySystemBackground)
+                                        .aspectRatio(1, contentMode: .fit)
+                                }
+
+                                Text("\(item.daysUntilPermanentDelete)d left")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.6))
+                                    .clipShape(Capsule())
+                                    .padding(4)
+                            }
+                            .contextMenu {
+                                Button {
+                                    vault.restoreFromTrash([item.id])
+                                } label: {
+                                    Label("Recover", systemImage: "arrow.uturn.backward")
+                                }
+                                Button(role: .destructive) {
+                                    vault.permanentlyDelete([item.id])
+                                } label: {
+                                    Label("Delete Permanently", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Recently Deleted")
+        .toolbar {
+            if !vault.deletedItems.isEmpty {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Recover All") {
+                        vault.restoreFromTrash(Set(vault.deletedItems.map { $0.id }))
+                    }
+                    Button("Empty", role: .destructive) {
+                        showEmptyConfirm = true
+                    }
+                }
+            }
+        }
+        .alert("Empty Recently Deleted?", isPresented: $showEmptyConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete All Permanently", role: .destructive) {
+                vault.emptyTrash()
+            }
+        } message: {
+            Text("This action permanently destroys encrypted files and cannot be undone.")
+        }
+    }
+}
