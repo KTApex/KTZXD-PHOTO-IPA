@@ -2,25 +2,28 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
-struct ZipBackupDocument: FileDocument {
+/// Disk-backed FileDocument so multi-GB streamed ZIP backups export without loading the entire file into RAM.
+struct StreamedZipDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.zip, .archive, .data] }
-    var data: Data
+    var fileURL: URL
 
-    init(data: Data) {
-        self.data = data
+    init(fileURL: URL) {
+        self.fileURL = fileURL
     }
 
     init(configuration: ReadConfiguration) throws {
-        self.data = configuration.file.regularFileContents ?? Data()
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("pb_read_\(UUID().uuidString).zip")
+        if let data = configuration.file.regularFileContents {
+            try data.write(to: temp)
+        }
+        self.fileURL = temp
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+        try FileWrapper(url: fileURL, options: .immediate)
     }
 }
 
-/// Native UIDocumentPickerViewController wrapper with `asCopy: true` so iCloud/Files/USB backups
-/// are always selectable (never greyed out) and readable without security-scope failures.
 struct BackupFilePicker: UIViewControllerRepresentable {
     let onPick: (URL) -> Void
     let onCancel: () -> Void
@@ -42,11 +45,7 @@ struct BackupFilePicker: UIViewControllerRepresentable {
         init(_ parent: BackupFilePicker) { self.parent = parent }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first {
-                parent.onPick(url)
-            } else {
-                parent.onCancel()
-            }
+            if let url = urls.first { parent.onPick(url) } else { parent.onCancel() }
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -57,15 +56,17 @@ struct BackupFilePicker: UIViewControllerRepresentable {
 
 struct VaultBackupView: View {
     @EnvironmentObject var vault: VaultStore
+    @StateObject private var wifiServer = WiFiTransferServer()
 
     @State private var exportPassword: String = ""
     @State private var confirmExportPassword: String = ""
-    @State private var exportDocument: ZipBackupDocument? = nil
+    @State private var exportDocument: StreamedZipDocument? = nil
+    @State private var exportTempURL: URL? = nil
     @State private var showExporter: Bool = false
 
     @State private var showFilePicker: Bool = false
-    @State private var pendingImportData: Data? = nil
-    @State private var pendingImportName: String? = nil
+    @State private var pendingImportURL: URL? = nil
+    @State private var pendingImportSize: Int64 = 0
     @State private var importPassword: String = ""
 
     @State private var statusMessage: String? = nil
@@ -79,17 +80,58 @@ struct VaultBackupView: View {
                     let stats = vault.storageStats
                     LabeledContent("Photos", value: "\(stats.photoCount) (\(formatBytes(stats.photoBytes)))")
                     LabeledContent("Videos", value: "\(stats.videoCount) (\(formatBytes(stats.videoBytes)))")
+                    LabeledContent("PDF Docs", value: "\(stats.docCount) (\(formatBytes(stats.docBytes)))")
                     LabeledContent("Recently Deleted", value: "\(stats.trashCount) (\(formatBytes(stats.trashBytes)))")
                     LabeledContent("Total Encrypted", value: formatBytes(stats.totalBytes))
                         .fontWeight(.semibold)
                 }
 
+                // Wi-Fi Local Transfer (PC Browser <-> iPhone)
+                Section {
+                    if wifiServer.isRunning {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Image(systemName: "wifi")
+                                    .foregroundColor(.green)
+                                Text("Server Running")
+                                    .font(.headline)
+                                    .foregroundColor(.green)
+                            }
+                            LabeledContent("Open in PC Browser", value: wifiServer.serverURL)
+                                .font(.system(.subheadline, design: .monospaced))
+                            LabeledContent("Session PIN", value: wifiServer.sessionPin)
+                                .font(.system(.headline, design: .monospaced))
+                            if !wifiServer.lastEvent.isEmpty {
+                                Text(wifiServer.lastEvent)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        Button("Stop Wi-Fi Transfer", role: .destructive) {
+                            wifiServer.stop()
+                        }
+                    } else {
+                        Button {
+                            wifiServer.start(vault: vault)
+                        } label: {
+                            Label("Start Wi-Fi Local Transfer", systemImage: "wifi")
+                        }
+                    }
+                } header: {
+                    Text("Wi-Fi Local Transfer (PC ↔ iPhone)")
+                } footer: {
+                    Text("Transfer photos, videos, PDFs, or download encrypted ZIP backups directly over your local Wi-Fi from any PC browser — 100% offline LAN.")
+                }
+
+                // Disk-Streaming Encrypted ZIP Export
                 Section {
                     SecureField("Backup Password (min 6 chars)", text: $exportPassword)
                     SecureField("Confirm Backup Password", text: $confirmExportPassword)
 
                     Button {
-                        prepareEncryptedExport()
+                        Task { await prepareEncryptedExport() }
                     } label: {
                         HStack {
                             Image(systemName: "arrow.down.doc.fill")
@@ -98,7 +140,7 @@ struct VaultBackupView: View {
                             if isProcessing { ProgressView() }
                         }
                     }
-                    .disabled(isProcessing || vault.manifest.items.isEmpty)
+                    .disabled(isProcessing || (vault.manifest.items.isEmpty && vault.manifest.notes.isEmpty && vault.manifest.documents.isEmpty))
                     .fileExporter(
                         isPresented: $showExporter,
                         document: exportDocument,
@@ -115,35 +157,40 @@ struct VaultBackupView: View {
                             statusMessage = "Save cancelled or failed: \(error.localizedDescription)"
                             isError = true
                         }
+                        if let temp = exportTempURL {
+                            try? FileManager.default.removeItem(at: temp)
+                            exportTempURL = nil
+                        }
                         exportDocument = nil
                     }
                 } header: {
-                    Text("Local Export (.zip)")
+                    Text("Local Export (.zip — Disk Streamed)")
                 } footer: {
-                    Text("Exports all vault albums, photos, and videos into a .zip archive with AES-256-GCM encrypted contents. Save to iPhone Files, USB, or SD card.")
+                    Text("Streams photos, videos, notes, and PDFs directly to disk with AES-256-GCM encryption so multi-GB libraries never exhaust memory.")
                 }
 
+                // Disk-Streaming Local Restore
                 Section {
                     Button {
                         statusMessage = nil
                         showFilePicker = true
                     } label: {
                         Label(
-                            pendingImportName == nil ? "Select ZIP Backup File" : "Change Selected ZIP File",
+                            pendingImportURL == nil ? "Select ZIP Backup File" : "Change Selected ZIP File",
                             systemImage: "arrow.up.doc.fill"
                         )
                     }
                     .disabled(isProcessing)
 
-                    if let filename = pendingImportName, let data = pendingImportData {
+                    if let url = pendingImportURL {
                         HStack {
                             Image(systemName: "doc.zipper")
                                 .foregroundColor(.blue)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(filename)
+                                Text(url.lastPathComponent)
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
-                                Text(formatBytes(Int64(data.count)))
+                                Text(formatBytes(pendingImportSize))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -160,7 +207,7 @@ struct VaultBackupView: View {
                         SecureField("Enter Backup Password", text: $importPassword)
 
                         Button {
-                            performRestore()
+                            Task { await performRestore() }
                         } label: {
                             HStack {
                                 Image(systemName: "lock.open.fill")
@@ -174,7 +221,7 @@ struct VaultBackupView: View {
                 } header: {
                     Text("Local Restore (.zip)")
                 } footer: {
-                    Text("Select a PocketBooks .zip backup, enter its backup password, and tap Decrypt & Restore. Existing items are skipped automatically using SHA-256 deduplication.")
+                    Text("Select a PocketBooks .zip backup, enter its password, and tap Decrypt & Restore. Duplicates are automatically skipped via SHA-256.")
                 }
 
                 if let message = statusMessage {
@@ -185,21 +232,25 @@ struct VaultBackupView: View {
                     }
                 }
             }
-            .navigationTitle("Local Backup")
+            .navigationTitle("Backup & Wi-Fi")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        wifiServer.stop()
                         vault.lock()
                     } label: {
                         Image(systemName: "lock.fill")
                     }
                 }
             }
+            .onDisappear {
+                wifiServer.stop()
+            }
             .sheet(isPresented: $showFilePicker) {
                 BackupFilePicker(
                     onPick: { url in
                         showFilePicker = false
-                        loadPickedBackup(from: url)
+                        stagePickedBackup(from: url)
                     },
                     onCancel: {
                         showFilePicker = false
@@ -209,33 +260,37 @@ struct VaultBackupView: View {
         }
     }
 
-    private func loadPickedBackup(from url: URL) {
+    private func stagePickedBackup(from url: URL) {
+        clearPendingImport()
         let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed { url.stopAccessingSecurityScopedResource() }
-            try? FileManager.default.removeItem(at: url)
-        }
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent("pb_stage_\(url.lastPathComponent)")
+        try? FileManager.default.removeItem(at: staged)
         do {
-            let data = try Data(contentsOf: url)
-            pendingImportData = data
-            pendingImportName = url.lastPathComponent
+            try FileManager.default.copyItem(at: url, to: staged)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: staged.path)
+            pendingImportSize = (attrs?[.size] as? Int64) ?? 0
+            pendingImportURL = staged
             importPassword = ""
-            statusMessage = "Backup selected (\(url.lastPathComponent)). Enter password below to restore."
+            statusMessage = "Selected \(url.lastPathComponent). Enter backup password below."
             isError = false
         } catch {
-            statusMessage = "Could not read selected file: \(error.localizedDescription)"
+            statusMessage = "Could not stage selected file: \(error.localizedDescription)"
             isError = true
         }
     }
 
     private func clearPendingImport() {
-        pendingImportData = nil
-        pendingImportName = nil
+        if let staged = pendingImportURL {
+            try? FileManager.default.removeItem(at: staged)
+        }
+        pendingImportURL = nil
+        pendingImportSize = 0
         importPassword = ""
     }
 
-    private func prepareEncryptedExport() {
+    private func prepareEncryptedExport() async {
         statusMessage = nil
         guard exportPassword.count >= 6 else {
             statusMessage = "Backup password must be at least 6 characters."
@@ -250,8 +305,9 @@ struct VaultBackupView: View {
 
         isProcessing = true
         do {
-            let zipData = try vault.buildEncryptedZipBackup(password: exportPassword)
-            exportDocument = ZipBackupDocument(data: zipData)
+            let fileURL = try await vault.buildEncryptedZipBackupFileAsync(password: exportPassword)
+            exportTempURL = fileURL
+            exportDocument = StreamedZipDocument(fileURL: fileURL)
             showExporter = true
         } catch {
             statusMessage = error.localizedDescription
@@ -260,12 +316,12 @@ struct VaultBackupView: View {
         isProcessing = false
     }
 
-    private func performRestore() {
-        guard let zipData = pendingImportData else { return }
+    private func performRestore() async {
+        guard let url = pendingImportURL else { return }
         isProcessing = true
         do {
-            let summary = try vault.restoreFromEncryptedZip(zipData: zipData, password: importPassword)
-            statusMessage = "Restored \(summary.restoredItems) item(s) and \(summary.restoredAlbums) album(s). Skipped \(summary.skippedDuplicates) duplicate(s)."
+            let summary = try await vault.restoreFromEncryptedZipFileAsync(at: url, password: importPassword)
+            statusMessage = "Restored \(summary.restoredItems) media, \(summary.restoredAlbums) album(s), \(summary.restoredNotes) note(s), \(summary.restoredDocs) PDF(s). Skipped \(summary.skippedDuplicates) duplicate(s)."
             isError = false
             clearPendingImport()
         } catch {

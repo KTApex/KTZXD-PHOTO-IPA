@@ -18,17 +18,23 @@ struct VaultRootView: View {
                 }
                 .tag(1)
 
+            VaultDocsView()
+                .tabItem {
+                    Label("Docs", systemImage: "doc.text.fill")
+                }
+                .tag(2)
+
             VaultBackupView()
                 .tabItem {
                     Label("Backup", systemImage: "archivebox.fill")
                 }
-                .tag(2)
+                .tag(3)
 
             VaultSettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape.fill")
                 }
-                .tag(3)
+                .tag(4)
         }
         .tint(.blue)
     }

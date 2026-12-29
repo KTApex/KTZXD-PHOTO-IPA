@@ -20,6 +20,64 @@ struct VaultItem: Identifiable, Codable, Equatable, Hashable {
     var width: Int
     var height: Int
     var duration: Double?
+    var caption: String = ""
+    var tags: [String] = []
+
+    init(
+        id: UUID,
+        mediaType: VaultMediaType,
+        createdAt: Date,
+        importedAt: Date,
+        originalFilename: String,
+        sha256: String,
+        byteSize: Int64,
+        albumIds: [UUID],
+        isFavorite: Bool,
+        isDeleted: Bool,
+        deletedAt: Date?,
+        width: Int,
+        height: Int,
+        duration: Double?,
+        caption: String = "",
+        tags: [String] = []
+    ) {
+        self.id = id
+        self.mediaType = mediaType
+        self.createdAt = createdAt
+        self.importedAt = importedAt
+        self.originalFilename = originalFilename
+        self.sha256 = sha256
+        self.byteSize = byteSize
+        self.albumIds = albumIds
+        self.isFavorite = isFavorite
+        self.isDeleted = isDeleted
+        self.deletedAt = deletedAt
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.caption = caption
+        self.tags = tags
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        mediaType = try c.decode(VaultMediaType.self, forKey: .mediaType)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        importedAt = try c.decode(Date.self, forKey: .importedAt)
+        originalFilename = try c.decode(String.self, forKey: .originalFilename)
+        sha256 = try c.decode(String.self, forKey: .sha256)
+        byteSize = try c.decode(Int64.self, forKey: .byteSize)
+        albumIds = try c.decodeIfPresent([UUID].self, forKey: .albumIds) ?? []
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
+        deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
+        width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
+        height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration)
+        caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+    }
 
     var daysUntilPermanentDelete: Int {
         guard let deletedAt = deletedAt else { return 30 }
@@ -32,12 +90,73 @@ struct VaultAlbum: Identifiable, Codable, Equatable, Hashable {
     let id: UUID
     var name: String
     let createdAt: Date
+    var isLocked: Bool = false
+    var lockPinHashBase64: String? = nil
+    var lockPinSaltBase64: String? = nil
+
+    init(
+        id: UUID,
+        name: String,
+        createdAt: Date,
+        isLocked: Bool = false,
+        lockPinHashBase64: String? = nil,
+        lockPinSaltBase64: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.createdAt = createdAt
+        self.isLocked = isLocked
+        self.lockPinHashBase64 = lockPinHashBase64
+        self.lockPinSaltBase64 = lockPinSaltBase64
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        lockPinHashBase64 = try c.decodeIfPresent(String.self, forKey: .lockPinHashBase64)
+        lockPinSaltBase64 = try c.decodeIfPresent(String.self, forKey: .lockPinSaltBase64)
+    }
+}
+
+struct VaultNote: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var title: String
+    var body: String
+    var updatedAt: Date
+    var isPinned: Bool = false
+}
+
+struct VaultDocument: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var filename: String
+    let byteSize: Int64
+    let importedAt: Date
+    let sha256: String
 }
 
 struct BreakInAttempt: Identifiable, Codable, Equatable {
     let id: UUID
     let timestamp: Date
     let enteredCode: String
+    var hasPhoto: Bool = false
+
+    init(id: UUID, timestamp: Date, enteredCode: String, hasPhoto: Bool = false) {
+        self.id = id
+        self.timestamp = timestamp
+        self.enteredCode = enteredCode
+        self.hasPhoto = hasPhoto
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        timestamp = try c.decode(Date.self, forKey: .timestamp)
+        enteredCode = try c.decode(String.self, forKey: .enteredCode)
+        hasPhoto = try c.decodeIfPresent(Bool.self, forKey: .hasPhoto) ?? false
+    }
 }
 
 enum SlideshowTransition: String, Codable, CaseIterable, Identifiable {
@@ -61,6 +180,8 @@ struct VaultSettings: Codable, Equatable {
     var autoLockOnBackground: Bool = true
     var shakeToLock: Bool = true
     var flipFaceDownToLock: Bool = true
+    var blockScreenRecording: Bool = true
+    var intruderSelfieEnabled: Bool = true
     var stripExifOnImport: Bool = true
     var lockoutEnabled: Bool = true
     var selfDestructEnabled: Bool = false
@@ -78,6 +199,8 @@ struct VaultSettings: Codable, Equatable {
         autoLockOnBackground = try c.decodeIfPresent(Bool.self, forKey: .autoLockOnBackground) ?? true
         shakeToLock = try c.decodeIfPresent(Bool.self, forKey: .shakeToLock) ?? true
         flipFaceDownToLock = try c.decodeIfPresent(Bool.self, forKey: .flipFaceDownToLock) ?? true
+        blockScreenRecording = try c.decodeIfPresent(Bool.self, forKey: .blockScreenRecording) ?? true
+        intruderSelfieEnabled = try c.decodeIfPresent(Bool.self, forKey: .intruderSelfieEnabled) ?? true
         stripExifOnImport = try c.decodeIfPresent(Bool.self, forKey: .stripExifOnImport) ?? true
         lockoutEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockoutEnabled) ?? true
         selfDestructEnabled = try c.decodeIfPresent(Bool.self, forKey: .selfDestructEnabled) ?? false
@@ -90,26 +213,45 @@ struct VaultSettings: Codable, Equatable {
 }
 
 struct VaultManifest: Codable {
-    var version: Int = 1
+    var version: Int = 2
     var items: [VaultItem] = []
     var albums: [VaultAlbum] = []
+    var notes: [VaultNote] = []
+    var documents: [VaultDocument] = []
     var settings: VaultSettings = VaultSettings()
     var breakInAttempts: [BreakInAttempt] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        items = try c.decodeIfPresent([VaultItem].self, forKey: .items) ?? []
+        albums = try c.decodeIfPresent([VaultAlbum].self, forKey: .albums) ?? []
+        notes = try c.decodeIfPresent([VaultNote].self, forKey: .notes) ?? []
+        documents = try c.decodeIfPresent([VaultDocument].self, forKey: .documents) ?? []
+        settings = try c.decodeIfPresent(VaultSettings.self, forKey: .settings) ?? VaultSettings()
+        breakInAttempts = try c.decodeIfPresent([BreakInAttempt].self, forKey: .breakInAttempts) ?? []
+    }
 }
 
 struct VaultStorageStats {
     let photoCount: Int
     let videoCount: Int
+    let docCount: Int
     let trashCount: Int
     let photoBytes: Int64
     let videoBytes: Int64
+    let docBytes: Int64
     let trashBytes: Int64
 
-    var totalBytes: Int64 { photoBytes + videoBytes + trashBytes }
+    var totalBytes: Int64 { photoBytes + videoBytes + docBytes + trashBytes }
 }
 
 struct BackupRestoreSummary {
     let restoredItems: Int
     let skippedDuplicates: Int
     let restoredAlbums: Int
+    let restoredNotes: Int
+    let restoredDocs: Int
 }

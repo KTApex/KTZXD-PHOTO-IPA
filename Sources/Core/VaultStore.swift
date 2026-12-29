@@ -40,6 +40,8 @@ final class VaultStore: ObservableObject {
 
     private var blobsDirectory: URL { activeDirectory.appendingPathComponent("blobs", isDirectory: true) }
     private var thumbsDirectory: URL { activeDirectory.appendingPathComponent("thumbs", isDirectory: true) }
+    private var docsDirectory: URL { activeDirectory.appendingPathComponent("docs", isDirectory: true) }
+    private var intrudersDirectory: URL { realVaultDirectory.appendingPathComponent("intruders", isDirectory: true) }
     private var manifestURL: URL { activeDirectory.appendingPathComponent("manifest.enc") }
 
     init() {
@@ -57,7 +59,9 @@ final class VaultStore: ObservableObject {
         let dirs = [
             root,
             root.appendingPathComponent("blobs", isDirectory: true),
-            root.appendingPathComponent("thumbs", isDirectory: true)
+            root.appendingPathComponent("thumbs", isDirectory: true),
+            root.appendingPathComponent("docs", isDirectory: true),
+            root.appendingPathComponent("intruders", isDirectory: true)
         ]
         for dir in dirs {
             if !fileManager.fileExists(atPath: dir.path) {
@@ -77,7 +81,6 @@ final class VaultStore: ObservableObject {
     }
 
     var isBiometricsAllowed: Bool {
-        // Respect Face ID toggle stored in real manifest when possible
         if let keyData = KeychainService.load(for: .masterKey) {
             let key = SymmetricKey(data: keyData)
             let url = realVaultDirectory.appendingPathComponent("manifest.enc")
@@ -144,7 +147,6 @@ final class VaultStore: ObservableObject {
     }
 
     func configureDecoyPin(_ decoyPin: String) throws {
-        // Prevent decoy PIN from matching real PIN
         if let realHash = KeychainService.load(for: .pinHash),
            let realSalt = KeychainService.load(for: .pinSalt),
            let testHash = try? CryptoService.hashSecret(decoyPin, salt: realSalt),
@@ -172,7 +174,6 @@ final class VaultStore: ObservableObject {
     func verifyPinAndUnlock(_ pin: String) -> Bool {
         if isLockedOut { return false }
 
-        // 1. Check Real PIN
         if let storedHash = KeychainService.load(for: .pinHash),
            let salt = KeychainService.load(for: .pinSalt),
            let computed = try? CryptoService.hashSecret(pin, salt: salt),
@@ -180,7 +181,6 @@ final class VaultStore: ObservableObject {
             return completeUnlock(decoy: false)
         }
 
-        // 2. Check Decoy PIN (opens isolated decoy photo vault!)
         if let decoyHash = KeychainService.load(for: .decoyPinHash),
            let decoySalt = KeychainService.load(for: .decoyPinSalt),
            let computed = try? CryptoService.hashSecret(pin, salt: decoySalt),
@@ -282,40 +282,88 @@ final class VaultStore: ObservableObject {
         objectWillChange.send()
     }
 
+    // MARK: - Intruder Selfies & Security Events
+
+    func logSecurityEvent(_ label: String) {
+        guard isUnlocked, !isDecoySession else { return }
+        manifest.breakInAttempts.insert(
+            BreakInAttempt(id: UUID(), timestamp: Date(), enteredCode: label, hasPhoto: false),
+            at: 0
+        )
+        if manifest.breakInAttempts.count > 50 {
+            manifest.breakInAttempts = Array(manifest.breakInAttempts.prefix(50))
+        }
+        try? saveManifest()
+    }
+
+    func intruderImage(for attempt: BreakInAttempt) -> UIImage? {
+        guard attempt.hasPhoto, let key = activeKey else { return nil }
+        let url = intrudersDirectory.appendingPathComponent("\(attempt.id.uuidString).enc")
+        guard let enc = try? Data(contentsOf: url),
+              let plain = try? CryptoService.decrypt(enc, using: key) else {
+            return nil
+        }
+        return UIImage(data: plain)
+    }
+
     private func registerFailedAttempt(enteredCode: String) {
         failedAttempts += 1
-        if let keyData = KeychainService.load(for: .masterKey) {
-            let key = SymmetricKey(data: keyData)
-            let url = realVaultDirectory.appendingPathComponent("manifest.enc")
-            if let enc = try? Data(contentsOf: url),
-               let plain = try? CryptoService.decrypt(enc, using: key) {
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                if var loaded = try? decoder.decode(VaultManifest.self, from: plain) {
-                    let masked = String(repeating: "•", count: min(enteredCode.count, 8))
-                    loaded.breakInAttempts.insert(
-                        BreakInAttempt(id: UUID(), timestamp: Date(), enteredCode: masked),
-                        at: 0
-                    )
-                    if loaded.breakInAttempts.count > 50 {
-                        loaded.breakInAttempts = Array(loaded.breakInAttempts.prefix(50))
-                    }
-                    if loaded.settings.selfDestructEnabled && failedAttempts >= loaded.settings.selfDestructLimit {
-                        wipeVaultCompletely()
-                        return
-                    }
-                    if loaded.settings.lockoutEnabled {
-                        if failedAttempts >= 5 {
-                            lockoutUntil = Date().addingTimeInterval(300)
-                        } else if failedAttempts >= 3 {
-                            lockoutUntil = Date().addingTimeInterval(30)
-                        }
-                    }
-                    let encoder = JSONEncoder()
-                    encoder.dateEncodingStrategy = .iso8601
-                    if let updatedPlain = try? encoder.encode(loaded),
-                       let updatedEnc = try? CryptoService.encrypt(updatedPlain, using: key) {
-                        try? updatedEnc.write(to: url, options: .atomic)
+        guard let keyData = KeychainService.load(for: .masterKey) else { return }
+        let key = SymmetricKey(data: keyData)
+        let url = realVaultDirectory.appendingPathComponent("manifest.enc")
+        guard let enc = try? Data(contentsOf: url),
+              let plain = try? CryptoService.decrypt(enc, using: key) else { return }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard var loaded = try? decoder.decode(VaultManifest.self, from: plain) else { return }
+
+        let attemptId = UUID()
+        let masked = String(repeating: "•", count: min(enteredCode.count, 8))
+        loaded.breakInAttempts.insert(
+            BreakInAttempt(id: attemptId, timestamp: Date(), enteredCode: masked, hasPhoto: false),
+            at: 0
+        )
+        if loaded.breakInAttempts.count > 50 {
+            loaded.breakInAttempts = Array(loaded.breakInAttempts.prefix(50))
+        }
+
+        if loaded.settings.selfDestructEnabled && failedAttempts >= loaded.settings.selfDestructLimit {
+            wipeVaultCompletely()
+            return
+        }
+        if loaded.settings.lockoutEnabled {
+            if failedAttempts >= 5 {
+                lockoutUntil = Date().addingTimeInterval(300)
+            } else if failedAttempts >= 3 {
+                lockoutUntil = Date().addingTimeInterval(30)
+            }
+        }
+
+        let shouldSnapSelfie = loaded.settings.intruderSelfieEnabled && failedAttempts >= 2
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let updatedPlain = try? encoder.encode(loaded),
+           let updatedEnc = try? CryptoService.encrypt(updatedPlain, using: key) {
+            try? updatedEnc.write(to: url, options: .atomic)
+        }
+
+        if shouldSnapSelfie {
+            let targetDir = intrudersDirectory
+            IntruderCameraService.shared.captureSilentSelfie { jpegData in
+                guard let jpegData = jpegData,
+                      let encSelfie = try? CryptoService.encrypt(jpegData, using: key) else { return }
+                try? encSelfie.write(to: targetDir.appendingPathComponent("\(attemptId.uuidString).enc"), options: .atomic)
+
+                // Mark attempt.hasPhoto = true in encrypted manifest
+                if let mEnc = try? Data(contentsOf: url),
+                   let mPlain = try? CryptoService.decrypt(mEnc, using: key),
+                   var mLoaded = try? decoder.decode(VaultManifest.self, from: mPlain),
+                   let idx = mLoaded.breakInAttempts.firstIndex(where: { $0.id == attemptId }) {
+                    mLoaded.breakInAttempts[idx].hasPhoto = true
+                    if let p = try? encoder.encode(mLoaded),
+                       let e = try? CryptoService.encrypt(p, using: key) {
+                        try? e.write(to: url, options: .atomic)
                     }
                 }
             }
@@ -394,17 +442,136 @@ final class VaultStore: ObservableObject {
         let photos = manifest.items.filter { !$0.isDeleted && $0.mediaType == .photo }
         let videos = manifest.items.filter { !$0.isDeleted && $0.mediaType == .video }
         let trash = manifest.items.filter { $0.isDeleted }
+        let docs = manifest.documents
         return VaultStorageStats(
             photoCount: photos.count,
             videoCount: videos.count,
+            docCount: docs.count,
             trashCount: trash.count,
             photoBytes: photos.reduce(0) { $0 + $1.byteSize },
             videoBytes: videos.reduce(0) { $0 + $1.byteSize },
+            docBytes: docs.reduce(0) { $0 + $1.byteSize },
             trashBytes: trash.reduce(0) { $0 + $1.byteSize }
         )
     }
 
-    // MARK: - Async Off-Main-Thread Import (Zero UI Freeze)
+    // MARK: - Encrypted Notes & PDF Documents
+
+    func addNote(title: String, body: String) {
+        let note = VaultNote(id: UUID(), title: title, body: body, updatedAt: Date(), isPinned: false)
+        manifest.notes.insert(note, at: 0)
+        try? saveManifest()
+    }
+
+    func updateNote(_ note: VaultNote) {
+        guard let idx = manifest.notes.firstIndex(where: { $0.id == note.id }) else { return }
+        var updated = note
+        updated.updatedAt = Date()
+        manifest.notes[idx] = updated
+        try? saveManifest()
+    }
+
+    func togglePinNote(_ note: VaultNote) {
+        guard let idx = manifest.notes.firstIndex(where: { $0.id == note.id }) else { return }
+        manifest.notes[idx].isPinned.toggle()
+        try? saveManifest()
+    }
+
+    func deleteNote(_ note: VaultNote) {
+        manifest.notes.removeAll { $0.id == note.id }
+        try? saveManifest()
+    }
+
+    @discardableResult
+    func importDocumentDataAsync(_ rawData: Data, filename: String) async throws -> Bool {
+        guard let key = activeKey else { return false }
+        let existingHashes = Set(manifest.documents.map { $0.sha256 })
+        let docsDir = docsDirectory
+
+        let prepared: VaultDocument? = try await Task.detached(priority: .userInitiated) {
+            let hash = CryptoService.sha256Hex(of: rawData)
+            if existingHashes.contains(hash) { return nil }
+            let id = UUID()
+            let enc = try CryptoService.encrypt(rawData, using: key)
+            try enc.write(to: docsDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+            return VaultDocument(
+                id: id,
+                filename: filename,
+                byteSize: Int64(rawData.count),
+                importedAt: Date(),
+                sha256: hash
+            )
+        }.value
+
+        guard let doc = prepared else { return false }
+        manifest.documents.insert(doc, at: 0)
+        try saveManifest()
+        return true
+    }
+
+    func loadDocumentDataAsync(for doc: VaultDocument) async -> Data? {
+        guard let key = activeKey else { return nil }
+        let url = docsDirectory.appendingPathComponent("\(doc.id.uuidString).enc")
+        return await Task.detached(priority: .userInitiated) {
+            guard let enc = try? Data(contentsOf: url),
+                  let plain = try? CryptoService.decrypt(enc, using: key) else {
+                return nil
+            }
+            return plain
+        }.value
+    }
+
+    func deleteDocument(_ doc: VaultDocument) {
+        try? fileManager.removeItem(at: docsDirectory.appendingPathComponent("\(doc.id.uuidString).enc"))
+        manifest.documents.removeAll { $0.id == doc.id }
+        try? saveManifest()
+    }
+
+    // MARK: - Captions, Tags & Per-Album Lock
+
+    func updateCaptionAndTags(for itemId: UUID, caption: String, rawTags: String) {
+        guard let idx = manifest.items.firstIndex(where: { $0.id == itemId }) else { return }
+        let parsedTags = rawTags
+            .components(separatedBy: CharacterSet(charactersIn: ", "))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { $0.hasPrefix("#") ? $0 : "#\($0)" }
+        manifest.items[idx].caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        manifest.items[idx].tags = Array(NSOrderedSet(array: parsedTags)) as? [String] ?? parsedTags
+        try? saveManifest()
+    }
+
+    func setAlbumLock(_ album: VaultAlbum, pin: String) throws {
+        guard let idx = manifest.albums.firstIndex(where: { $0.id == album.id }) else { return }
+        let salt = CryptoService.randomBytes(count: 16)
+        let hash = try CryptoService.hashSecret(pin, salt: salt)
+        manifest.albums[idx].isLocked = true
+        manifest.albums[idx].lockPinHashBase64 = hash.base64EncodedString()
+        manifest.albums[idx].lockPinSaltBase64 = salt.base64EncodedString()
+        try saveManifest()
+    }
+
+    func removeAlbumLock(_ album: VaultAlbum) {
+        guard let idx = manifest.albums.firstIndex(where: { $0.id == album.id }) else { return }
+        manifest.albums[idx].isLocked = false
+        manifest.albums[idx].lockPinHashBase64 = nil
+        manifest.albums[idx].lockPinSaltBase64 = nil
+        try? saveManifest()
+    }
+
+    func verifyAlbumPin(_ album: VaultAlbum, pin: String) -> Bool {
+        guard album.isLocked,
+              let hashB64 = album.lockPinHashBase64,
+              let saltB64 = album.lockPinSaltBase64,
+              let storedHash = Data(base64Encoded: hashB64),
+              let salt = Data(base64Encoded: saltB64),
+              let computed = try? CryptoService.hashSecret(pin, salt: salt) else {
+            return !album.isLocked
+        }
+        return computed == storedHash
+    }
+
+    // MARK: - Async Off-Main-Thread Import
 
     @discardableResult
     func importImageDataAsync(
@@ -448,9 +615,7 @@ final class VaultStore: ObservableObject {
             }
 
             let hash = CryptoService.sha256Hex(of: processedData)
-            if existingHashes.contains(hash) {
-                return nil
-            }
+            if existingHashes.contains(hash) { return nil }
 
             let id = UUID()
             let encBlob = try CryptoService.encrypt(processedData, using: key)
@@ -572,9 +737,7 @@ final class VaultStore: ObservableObject {
 
     func loadThumbnailAsync(for item: VaultItem) async -> UIImage? {
         let cacheKey = item.id.uuidString as NSString
-        if let cached = thumbCache.object(forKey: cacheKey) {
-            return cached
-        }
+        if let cached = thumbCache.object(forKey: cacheKey) { return cached }
         guard let key = activeKey else { return nil }
         let url = thumbsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
 
@@ -601,9 +764,7 @@ final class VaultStore: ObservableObject {
 
     func loadFullImageAsync(for item: VaultItem) async -> UIImage? {
         let cacheKey = item.id.uuidString as NSString
-        if let cached = fullImageCache.object(forKey: cacheKey) {
-            return cached
-        }
+        if let cached = fullImageCache.object(forKey: cacheKey) { return cached }
         guard let key = activeKey else { return nil }
         let url = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
 
@@ -634,22 +795,6 @@ final class VaultStore: ObservableObject {
                 _ = await self.loadFullImageAsync(for: item)
             }
         }
-    }
-
-    func decryptedImage(for item: VaultItem) -> UIImage? {
-        if let cached = cachedFullImage(for: item.id) { return cached }
-        guard let data = decryptedBlob(for: item) else { return nil }
-        return UIImage(data: data)
-    }
-
-    func decryptedBlob(for item: VaultItem) -> Data? {
-        guard let key = activeKey else { return nil }
-        let url = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
-        guard let enc = try? Data(contentsOf: url),
-              let plain = try? CryptoService.decrypt(enc, using: key) else {
-            return nil
-        }
-        return plain
     }
 
     func temporaryVideoURLAsync(for item: VaultItem) async -> URL? {
@@ -788,81 +933,96 @@ final class VaultStore: ObservableObject {
         }
     }
 
-    // MARK: - Local Encrypted ZIP Backup & Restore
+    // MARK: - Disk-Streaming Encrypted ZIP Backup & Restore (Multi-GB Safe)
 
-    func buildEncryptedZipBackup(password: String) throws -> Data {
+    func buildEncryptedZipBackupFileAsync(password: String) async throws -> URL {
         guard let key = activeKey else { throw CryptoError.decryptionFailed }
-        guard !manifest.items.isEmpty else { throw ZipBackupError.emptyBackup }
-
-        var mediaBlobs: [(UUID, Data)] = []
-        var thumbBlobs: [(UUID, Data)] = []
-
-        for item in manifest.items {
-            let blobURL = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
-            if let enc = try? Data(contentsOf: blobURL),
-               let plain = try? CryptoService.decrypt(enc, using: key) {
-                mediaBlobs.append((item.id, plain))
-            }
-            let thumbURL = thumbsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
-            if let encT = try? Data(contentsOf: thumbURL),
-               let plainT = try? CryptoService.decrypt(encT, using: key) {
-                thumbBlobs.append((item.id, plainT))
-            }
+        guard !manifest.items.isEmpty || !manifest.notes.isEmpty || !manifest.documents.isEmpty else {
+            throw ZipBackupError.emptyBackup
         }
 
-        return try ZipBackupService.createEncryptedZip(
-            manifest: manifest,
-            mediaBlobs: mediaBlobs,
-            thumbBlobs: thumbBlobs,
-            password: password
-        )
+        let currentManifest = manifest
+        let blobsDir = blobsDirectory
+        let thumbsDir = thumbsDirectory
+        let docsDir = docsDirectory
+        let outURL = fileManager.temporaryDirectory.appendingPathComponent("PocketBooks_Stream_\(UUID().uuidString).zip")
+
+        try await Task.detached(priority: .userInitiated) {
+            try ZipBackupService.streamEncryptedZipToFile(
+                outputURL: outURL,
+                manifest: currentManifest,
+                vaultKey: key,
+                blobsDir: blobsDir,
+                thumbsDir: thumbsDir,
+                docsDir: docsDir,
+                password: password
+            )
+        }.value
+
+        return outURL
     }
 
-    func restoreFromEncryptedZip(zipData: Data, password: String) throws -> BackupRestoreSummary {
+    func restoreFromEncryptedZipFileAsync(at inputURL: URL, password: String) async throws -> BackupRestoreSummary {
         guard let key = activeKey else { throw CryptoError.decryptionFailed }
-        let (backupManifest, mediaMap, thumbMap) = try ZipBackupService.extractEncryptedZip(
-            zipData: zipData,
-            password: password
-        )
+        let blobsDir = blobsDirectory
+        let thumbsDir = thumbsDirectory
+        let docsDir = docsDirectory
+        let existingItemHashes = Set(manifest.items.map { $0.sha256 })
+        let existingDocHashes = Set(manifest.documents.map { $0.sha256 })
+
+        let (backupManifest, restoredMediaIds, restoredDocIds) = try await Task.detached(priority: .userInitiated) {
+            try ZipBackupService.streamRestoreEncryptedZipFromFile(
+                inputURL: inputURL,
+                password: password,
+                targetVaultKey: key,
+                blobsDir: blobsDir,
+                thumbsDir: thumbsDir,
+                docsDir: docsDir,
+                existingItemHashes: existingItemHashes,
+                existingDocHashes: existingDocHashes
+            )
+        }.value
 
         var existingAlbumIds = Set(manifest.albums.map { $0.id })
         var restoredAlbums = 0
-        for album in backupManifest.albums {
-            if !existingAlbumIds.contains(album.id) {
-                manifest.albums.append(album)
-                existingAlbumIds.insert(album.id)
-                restoredAlbums += 1
+        for album in backupManifest.albums where !existingAlbumIds.contains(album.id) {
+            manifest.albums.append(album)
+            existingAlbumIds.insert(album.id)
+            restoredAlbums += 1
+        }
+
+        var existingNoteIds = Set(manifest.notes.map { $0.id })
+        var restoredNotes = 0
+        for note in backupManifest.notes where !existingNoteIds.contains(note.id) {
+            manifest.notes.append(note)
+            existingNoteIds.insert(note.id)
+            restoredNotes += 1
+        }
+
+        var restoredItems = 0
+        var skipped = 0
+        for item in backupManifest.items {
+            if restoredMediaIds.contains(item.id) {
+                manifest.items.append(item)
+                restoredItems += 1
+            } else {
+                skipped += 1
             }
         }
 
-        var existingHashes = Set(manifest.items.map { $0.sha256 })
-        var restoredItems = 0
-        var skipped = 0
-
-        for item in backupManifest.items {
-            if existingHashes.contains(item.sha256) {
-                skipped += 1
-                continue
-            }
-            guard let plainMedia = mediaMap[item.id] else { continue }
-            let encMedia = try CryptoService.encrypt(plainMedia, using: key)
-            try encMedia.write(to: blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc"), options: .atomic)
-
-            if let plainThumb = thumbMap[item.id] {
-                let encThumb = try CryptoService.encrypt(plainThumb, using: key)
-                try encThumb.write(to: thumbsDirectory.appendingPathComponent("\(item.id.uuidString).enc"), options: .atomic)
-            }
-
-            manifest.items.append(item)
-            existingHashes.insert(item.sha256)
-            restoredItems += 1
+        var restoredDocs = 0
+        for doc in backupManifest.documents where restoredDocIds.contains(doc.id) {
+            manifest.documents.append(doc)
+            restoredDocs += 1
         }
 
         try saveManifest()
         return BackupRestoreSummary(
             restoredItems: restoredItems,
             skippedDuplicates: skipped,
-            restoredAlbums: restoredAlbums
+            restoredAlbums: restoredAlbums,
+            restoredNotes: restoredNotes,
+            restoredDocs: restoredDocs
         )
     }
 }

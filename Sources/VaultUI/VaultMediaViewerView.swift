@@ -96,7 +96,8 @@ struct VaultMediaViewerView: View {
         .sheet(isPresented: $showInfoSheet) {
             if let item = currentItem {
                 MediaInfoSheet(item: item)
-                    .presentationDetents([.medium])
+                    .environmentObject(vault)
+                    .presentationDetents([.medium, .large])
             }
         }
     }
@@ -361,20 +362,41 @@ private struct MediaPageView: View {
 }
 
 private struct MediaInfoSheet: View {
+    @EnvironmentObject var vault: VaultStore
+    @Environment(\.dismiss) private var dismiss
     let item: VaultItem
+
+    @State private var captionText: String = ""
+    @State private var tagsText: String = ""
 
     var body: some View {
         NavigationStack {
-            List {
-                LabeledContent("Filename", value: item.originalFilename)
-                LabeledContent("Type", value: item.mediaType.rawValue.capitalized)
-                LabeledContent("Dimensions", value: "\(item.width) × \(item.height)")
-                LabeledContent("Encrypted Size", value: ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file))
-                LabeledContent("Imported", value: item.importedAt.formatted(date: .abbreviated, time: .shortened))
-                LabeledContent("SHA-256", value: String(item.sha256.prefix(16)) + "…")
+            Form {
+                Section("Caption & Tags") {
+                    TextField("Add a caption…", text: $captionText)
+                    TextField("Tags (e.g. #id, #receipt, #trip)", text: $tagsText)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                    Button("Save Caption & Tags") {
+                        vault.updateCaptionAndTags(for: item.id, caption: captionText, rawTags: tagsText)
+                        dismiss()
+                    }
+                }
+                Section("File Metadata") {
+                    LabeledContent("Filename", value: item.originalFilename)
+                    LabeledContent("Type", value: item.mediaType.rawValue.capitalized)
+                    LabeledContent("Dimensions", value: "\(item.width) × \(item.height)")
+                    LabeledContent("Encrypted Size", value: ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file))
+                    LabeledContent("Imported", value: item.importedAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent("SHA-256", value: String(item.sha256.prefix(16)) + "…")
+                }
             }
             .navigationTitle("Details")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                captionText = item.caption
+                tagsText = item.tags.joined(separator: " ")
+            }
         }
     }
 }

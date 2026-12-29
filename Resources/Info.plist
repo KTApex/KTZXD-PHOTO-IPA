@@ -49,5 +49,7 @@
 	<string>Used to capture photos directly into your private encrypted library.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to unlock your private library with Face ID.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used to transfer photos, videos, and backups over your local Wi-Fi network.</string>
 </dict>
 </plist>

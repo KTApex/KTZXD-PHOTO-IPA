@@ -58,6 +58,19 @@ struct PocketBooksApp: App {
                     vault.lock()
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+                if vault.isUnlocked
+                    && vault.manifest.settings.blockScreenRecording
+                    && UIScreen.main.isCaptured {
+                    vault.logSecurityEvent("Screen Recording Blocked")
+                    vault.lock()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+                if vault.isUnlocked {
+                    vault.logSecurityEvent("Screenshot Detected")
+                }
+            }
         }
     }
 }

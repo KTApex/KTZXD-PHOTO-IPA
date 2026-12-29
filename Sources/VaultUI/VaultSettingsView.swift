@@ -8,6 +8,7 @@ struct VaultSettingsView: View {
     @State private var newSearchCode: String = ""
     @State private var feedbackMessage: String? = nil
     @State private var showWipeConfirm: Bool = false
+    @State private var viewingIntruderAttempt: BreakInAttempt? = nil
 
     var body: some View {
         NavigationStack {
@@ -73,7 +74,7 @@ struct VaultSettingsView: View {
                                 do {
                                     try vault.configureDecoyPin(decoyPinInput)
                                     decoyPinInput = ""
-                                    feedbackMessage = "Decoy Vault PIN saved. Entering this PIN opens a separate decoy photo vault."
+                                    feedbackMessage = "Decoy Vault PIN saved."
                                 } catch {
                                     feedbackMessage = error.localizedDescription
                                 }
@@ -90,7 +91,7 @@ struct VaultSettingsView: View {
                     } header: {
                         Text("Dual-PIN Decoy Vault")
                     } footer: {
-                        Text("If pressured to unlock, enter your Decoy PIN to open a separate isolated gallery. Turn off Face ID below if you want strict Dual-PIN protection.")
+                        Text("Entering your Decoy PIN opens a completely separate isolated gallery. Turn off Face ID below for strict Dual-PIN protection.")
                     }
                 }
 
@@ -105,7 +106,9 @@ struct VaultSettingsView: View {
                 Section("Security & Panic Controls") {
                     if !vault.isDecoySession {
                         Toggle("Face ID Unlock", isOn: binding(\.faceIDEnabled))
+                        Toggle("Intruder Selfie (2+ Fails)", isOn: binding(\.intruderSelfieEnabled))
                     }
+                    Toggle("Block Screen Recording / AirPlay", isOn: binding(\.blockScreenRecording))
                     Toggle("Auto-Lock on Background", isOn: binding(\.autoLockOnBackground))
                     Toggle("Shake Phone to Lock", isOn: binding(\.shakeToLock))
                     Toggle("Flip Face-Down to Lock", isOn: binding(\.flipFaceDownToLock))
@@ -146,18 +149,33 @@ struct VaultSettingsView: View {
                 }
 
                 if !vault.isDecoySession && !vault.manifest.breakInAttempts.isEmpty {
-                    Section("Failed Passcode Log") {
-                        ForEach(vault.manifest.breakInAttempts.prefix(10)) { attempt in
-                            HStack {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundColor(.orange)
-                                Text(attempt.timestamp.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.subheadline)
-                                Spacer()
-                                Text(attempt.enteredCode)
-                                    .font(.caption.monospaced())
-                                    .foregroundColor(.secondary)
+                    Section("Security & Break-in Log") {
+                        ForEach(vault.manifest.breakInAttempts.prefix(15)) { attempt in
+                            Button {
+                                if attempt.hasPhoto {
+                                    viewingIntruderAttempt = attempt
+                                }
+                            } label: {
+                                HStack {
+                                    Image(systemName: attempt.hasPhoto ? "camera.fill" : "exclamationmark.triangle.fill")
+                                        .foregroundColor(attempt.hasPhoto ? .red : .orange)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(attempt.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.subheadline)
+                                            .foregroundColor(.primary)
+                                        if attempt.hasPhoto {
+                                            Text("Tap to view intruder selfie")
+                                                .font(.caption2)
+                                                .foregroundColor(.red)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(attempt.enteredCode)
+                                        .font(.caption.monospaced())
+                                        .foregroundColor(.secondary)
+                                }
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -172,13 +190,39 @@ struct VaultSettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .sheet(item: $viewingIntruderAttempt) { attempt in
+                NavigationStack {
+                    VStack(spacing: 16) {
+                        if let img = vault.intruderImage(for: attempt) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .padding()
+                        } else {
+                            Text("Intruder photo unavailable.")
+                                .foregroundColor(.secondary)
+                        }
+                        Text("Captured: \(attempt.timestamp.formatted(date: .abbreviated, time: .standard))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .navigationTitle("Intruder Capture")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Done") { viewingIntruderAttempt = nil }
+                        }
+                    }
+                }
+            }
             .alert("Wipe Entire Vault?", isPresented: $showWipeConfirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Wipe Everything", role: .destructive) {
                     vault.wipeVaultCompletely()
                 }
             } message: {
-                Text("All encrypted photos, videos, albums, and keys will be permanently destroyed.")
+                Text("All encrypted photos, videos, notes, PDFs, albums, and keys will be permanently destroyed.")
             }
         }
     }

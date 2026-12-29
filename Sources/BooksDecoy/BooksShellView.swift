@@ -2,9 +2,12 @@ import SwiftUI
 
 struct BooksShellView: View {
     @EnvironmentObject var vault: VaultStore
+    @StateObject private var userBooks = UserBooksStore()
 
     @State private var selectedTab: Int = 0
     @State private var activeBook: SampleBook? = nil
+    @State private var activeImportedBook: ImportedBook? = nil
+    @State private var showBookImporter: Bool = false
     @State private var searchText: String = ""
     @State private var headerTapCount: Int = 0
     @State private var lastTapDate: Date = .distantPast
@@ -51,6 +54,20 @@ struct BooksShellView: View {
                     } else {
                         bookmarkedIds.insert(book.id)
                     }
+                }
+            )
+        }
+        .sheet(item: $activeImportedBook) { imported in
+            ImportedBookReaderSheet(book: imported, store: userBooks)
+        }
+        .sheet(isPresented: $showBookImporter) {
+            BookImportPicker(
+                onPick: { url in
+                    showBookImporter = false
+                    userBooks.importBook(from: url)
+                },
+                onCancel: {
+                    showBookImporter = false
                 }
             )
         }
@@ -203,6 +220,55 @@ struct BooksShellView: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16)], spacing: 20) {
+                    ForEach(userBooks.importedBooks) { imported in
+                        Button {
+                            activeImportedBook = imported
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ZStack(alignment: .bottomLeading) {
+                                    LinearGradient(
+                                        colors: [Color.orange.opacity(0.85), Color.red.opacity(0.75)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Image(systemName: imported.kind == .pdf ? "doc.richtext.fill" : "doc.text.fill")
+                                            .font(.title)
+                                            .foregroundColor(.white.opacity(0.9))
+                                        Spacer()
+                                        Text(imported.title)
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(3)
+                                        Text(imported.kind == .pdf ? "PDF Book" : "Text Book")
+                                            .font(.caption2)
+                                            .foregroundColor(.white.opacity(0.8))
+                                    }
+                                    .padding(12)
+                                }
+                                .frame(width: 145, height: 210)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .shadow(color: .black.opacity(0.2), radius: 5, x: 0, y: 3)
+
+                                Text(imported.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(2)
+                                Text(imported.kind == .pdf ? "PDF" : "TXT")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                userBooks.deleteBook(imported)
+                            } label: {
+                                Label("Remove Book", systemImage: "trash")
+                            }
+                        }
+                    }
+
                     ForEach(books) { book in
                         Button {
                             activeBook = book
@@ -224,6 +290,15 @@ struct BooksShellView: View {
                 .padding()
             }
             .navigationTitle("Library")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showBookImporter = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
         }
     }
 

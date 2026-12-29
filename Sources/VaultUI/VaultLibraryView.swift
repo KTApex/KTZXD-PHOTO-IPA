@@ -137,6 +137,8 @@ struct VaultLibraryView: View {
         if !q.isEmpty {
             list = list.filter {
                 $0.originalFilename.localizedCaseInsensitiveContains(q)
+                    || $0.caption.localizedCaseInsensitiveContains(q)
+                    || $0.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
                     || $0.createdAt.formatted(date: .abbreviated, time: .omitted).localizedCaseInsensitiveContains(q)
             }
         }
@@ -256,7 +258,7 @@ struct VaultLibraryView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search filename or date")
+        .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search caption, #tag, filename, date")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !displayedItems.isEmpty {
