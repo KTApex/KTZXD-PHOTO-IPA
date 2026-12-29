@@ -22,39 +22,45 @@ struct CalculatorShellView: View {
     ]
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            let spacing: CGFloat = 12
+            let horizontalPad: CGFloat = 16
+            let buttonSize = min(84, (geo.size.width - horizontalPad * 2 - spacing * 3) / 4)
 
-            VStack(spacing: 12) {
-                Spacer()
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-                HStack {
+                VStack(spacing: spacing) {
                     Spacer()
-                    Text(display)
-                        .font(.system(size: 72, weight: .light))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.4)
-                        .padding(.horizontal, 24)
-                        .onLongPressGesture(minimumDuration: 2.0) {
-                            if vault.isConfigured {
-                                showPasscodeSheet = true
-                            } else {
-                                showSetupWizard = true
-                            }
-                        }
-                }
-                .padding(.bottom, 8)
 
-                ForEach(rows, id: \.self) { row in
-                    HStack(spacing: 12) {
-                        ForEach(row, id: \.self) { label in
-                            calcButton(label)
+                    HStack {
+                        Spacer()
+                        Text(display)
+                            .font(.system(size: 76, weight: .light))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.35)
+                            .padding(.horizontal, horizontalPad + 8)
+                            .onLongPressGesture(minimumDuration: 2.0) {
+                                if vault.isConfigured {
+                                    showPasscodeSheet = true
+                                } else {
+                                    showSetupWizard = true
+                                }
+                            }
+                    }
+                    .padding(.bottom, 8)
+
+                    ForEach(rows, id: \.self) { row in
+                        HStack(spacing: spacing) {
+                            ForEach(row, id: \.self) { label in
+                                calcButton(label, buttonSize: buttonSize, spacing: spacing)
+                            }
                         }
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 20)
+                .padding(.horizontal, horizontalPad)
+                .padding(.bottom, 24)
             }
         }
         .sheet(isPresented: $showSetupWizard) {
@@ -67,8 +73,9 @@ struct CalculatorShellView: View {
         }
     }
 
-    private func calcButton(_ label: String) -> some View {
+    private func calcButton(_ label: String, buttonSize: CGFloat, spacing: CGFloat) -> some View {
         let isWideZero = (label == "0")
+        let width = isWideZero ? (buttonSize * 2 + spacing) : buttonSize
         let bg: Color = {
             if ["÷", "×", "−", "+", "="].contains(label) { return .orange }
             if ["AC", "±", "%"].contains(label) { return Color(.lightGray) }
@@ -83,13 +90,13 @@ struct CalculatorShellView: View {
             Text(label)
                 .font(.system(size: 32, weight: .medium))
                 .foregroundColor(fg)
-                .frame(maxWidth: .infinity)
-                .frame(height: 78)
+                .frame(width: width, height: buttonSize, alignment: isWideZero ? .leading : .center)
+                .padding(.leading, isWideZero ? buttonSize * 0.36 : 0)
+                .frame(width: width, height: buttonSize)
                 .background(bg)
                 .clipShape(Capsule())
         }
-        .frame(maxWidth: isWideZero ? .infinity : nil)
-        .layoutPriority(isWideZero ? 2 : 1)
+        .buttonStyle(.plain)
     }
 
     private func handleTap(_ key: String) {
