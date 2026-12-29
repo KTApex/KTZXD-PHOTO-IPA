@@ -382,6 +382,7 @@ final class VaultStore: ObservableObject {
             ensureDirectories(for: decoyVaultDirectory)
             return
         }
+        ReminderNotificationService.cancelAllReminders()
         try? fileManager.removeItem(at: realVaultDirectory)
         try? fileManager.removeItem(at: decoyVaultDirectory)
         KeychainService.deleteAll()

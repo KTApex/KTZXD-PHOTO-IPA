@@ -200,6 +200,18 @@ struct VaultVoiceMemo: Identifiable, Codable, Equatable, Hashable {
     let createdAt: Date
 }
 
+struct VaultCalendarEvent: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var title: String
+    var notes: String
+    var eventDate: Date
+    var remindWeekBefore: Bool
+    var remindDayBefore: Bool
+    var remindAtTime: Bool
+    var stealthNotification: Bool
+    let createdAt: Date
+}
+
 struct VaultIntegrityReport {
     let totalChecked: Int
     let missingBlobs: Int
@@ -264,6 +276,7 @@ struct VaultManifest: Codable {
     var documents: [VaultDocument] = []
     var contacts: [VaultContact] = []
     var voiceMemos: [VaultVoiceMemo] = []
+    var calendarEvents: [VaultCalendarEvent] = []
     var settings: VaultSettings = VaultSettings()
     var breakInAttempts: [BreakInAttempt] = []
 
@@ -278,6 +291,7 @@ struct VaultManifest: Codable {
         documents = try c.decodeIfPresent([VaultDocument].self, forKey: .documents) ?? []
         contacts = try c.decodeIfPresent([VaultContact].self, forKey: .contacts) ?? []
         voiceMemos = try c.decodeIfPresent([VaultVoiceMemo].self, forKey: .voiceMemos) ?? []
+        calendarEvents = try c.decodeIfPresent([VaultCalendarEvent].self, forKey: .calendarEvents) ?? []
         settings = try c.decodeIfPresent(VaultSettings.self, forKey: .settings) ?? VaultSettings()
         breakInAttempts = try c.decodeIfPresent([BreakInAttempt].self, forKey: .breakInAttempts) ?? []
     }

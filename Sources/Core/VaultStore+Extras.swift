@@ -40,6 +40,44 @@ extension VaultStore {
         try? saveManifest()
     }
 
+    // MARK: - Encrypted Private Calendar & Reminders
+
+    func addCalendarEvent(
+        title: String,
+        notes: String,
+        eventDate: Date,
+        remindWeekBefore: Bool,
+        remindDayBefore: Bool,
+        remindAtTime: Bool,
+        stealthNotification: Bool
+    ) async -> Bool {
+        let granted = await ReminderNotificationService.requestPermissionIfNeeded()
+        let event = VaultCalendarEvent(
+            id: UUID(),
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            eventDate: eventDate,
+            remindWeekBefore: remindWeekBefore,
+            remindDayBefore: remindDayBefore,
+            remindAtTime: remindAtTime,
+            stealthNotification: stealthNotification,
+            createdAt: Date()
+        )
+        manifest.calendarEvents.append(event)
+        manifest.calendarEvents.sort { $0.eventDate < $1.eventDate }
+        try? saveManifest()
+        if granted {
+            ReminderNotificationService.scheduleReminders(for: event)
+        }
+        return granted
+    }
+
+    func deleteCalendarEvent(_ event: VaultCalendarEvent) {
+        ReminderNotificationService.cancelReminders(for: event.id)
+        manifest.calendarEvents.removeAll { $0.id == event.id }
+        try? saveManifest()
+    }
+
     // MARK: - Encrypted Voice Memos
 
     func importVoiceMemoAsync(from audioURL: URL, title: String, duration: Double) async throws {
