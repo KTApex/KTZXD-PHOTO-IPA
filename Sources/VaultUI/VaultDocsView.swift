@@ -30,9 +30,10 @@ struct VaultDocsView: View {
                         toolPill("Notes (\(vault.manifest.notes.count))", index: 0, icon: "note.text")
                         toolPill("PDFs (\(vault.manifest.documents.count))", index: 1, icon: "doc.richtext")
                         toolPill("Calendar (\(vault.manifest.calendarEvents.count))", index: 2, icon: "calendar.badge.clock")
-                        toolPill("Audio (\(vault.manifest.voiceMemos.count))", index: 3, icon: "mic.fill")
-                        toolPill("Contacts (\(vault.manifest.contacts.count))", index: 4, icon: "person.2.fill")
-                        toolPill("Browser", index: 5, icon: "globe")
+                        toolPill("Download", index: 3, icon: "arrow.down.circle.fill")
+                        toolPill("Audio (\(vault.manifest.voiceMemos.count))", index: 4, icon: "mic.fill")
+                        toolPill("Contacts (\(vault.manifest.contacts.count))", index: 5, icon: "person.2.fill")
+                        toolPill("Browser", index: 6, icon: "globe")
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 8)
@@ -56,9 +57,12 @@ struct VaultDocsView: View {
                     VaultCalendarView()
                         .environmentObject(vault)
                 } else if segment == 3 {
-                    VaultVoiceMemosView()
+                    MediaDownloaderView()
                         .environmentObject(vault)
                 } else if segment == 4 {
+                    VaultVoiceMemosView()
+                        .environmentObject(vault)
+                } else if segment == 5 {
                     VaultContactsView()
                         .environmentObject(vault)
                 } else {

@@ -133,9 +133,9 @@ struct PrivateBrowserView: View {
                 Spacer()
 
                 Button {
-                    Task { await saveCurrentURLMediaToVault() }
+                    Task { await grabLiveMediaFromPage() }
                 } label: {
-                    Label("Save to Vault", systemImage: "square.and.arrow.down")
+                    Label("Grab Media", systemImage: "square.and.arrow.down")
                         .font(.caption.weight(.semibold))
                 }
 
@@ -155,6 +155,45 @@ struct PrivateBrowserView: View {
         .onDisappear {
             model.wipeSession()
         }
+    }
+
+    private func grabLiveMediaFromPage() async {
+        saveStatus = "Scanning live page for video/media…"
+        let js = """
+        (function() {
+            var urls = [];
+            document.querySelectorAll('video').forEach(function(v) {
+                if (v.currentSrc && v.currentSrc.startsWith('http')) urls.push(v.currentSrc);
+                if (v.src && v.src.startsWith('http')) urls.push(v.src);
+            });
+            document.querySelectorAll('video source').forEach(function(s) {
+                if (s.src && s.src.startsWith('http')) urls.push(s.src);
+            });
+            if (window.performance && performance.getEntriesByType) {
+                performance.getEntriesByType('resource').forEach(function(r) {
+                    if (r.name && r.name.indexOf('.mp4') !== -1) urls.push(r.name);
+                });
+            }
+            return urls;
+        })();
+        """
+
+        if let found = try? await model.webView.evaluateJavaScript(js) as? [String],
+           let firstVideo = found.first(where: { $0.hasPrefix("http") }),
+           let videoURL = URL(string: firstVideo) {
+            saveStatus = "Found live video! Downloading into encrypted Vault…"
+            let candidate = ResolvedMediaCandidate(
+                title: model.pageTitle,
+                directURL: videoURL,
+                isVideo: true,
+                qualityLabel: "Live Browser Video"
+            )
+            MediaDownloaderService.shared.downloadAndEncrypt(candidate, into: vault)
+            saveStatus = "Downloading video into Library…"
+            return
+        }
+
+        await saveCurrentURLMediaToVault()
     }
 
     private func saveCurrentURLMediaToVault() async {
