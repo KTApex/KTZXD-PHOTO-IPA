@@ -27,6 +27,16 @@ jobs:
         run: |
           xcodebuild -version
 
+      - name: Download llama.cpp iOS XCFramework
+        run: |
+          mkdir -p Frameworks
+          curl -L --fail -o /tmp/llama-xcframework.zip \
+            https://github.com/ggml-org/llama.cpp/releases/download/b13791/llama-b13791-xcframework.zip
+          unzip -q /tmp/llama-xcframework.zip -d /tmp/llama_extract
+          XC_PATH=$(find /tmp/llama_extract -maxdepth 4 -name "*.xcframework" -type d | head -n 1)
+          mv "$XC_PATH" Frameworks/llama.xcframework
+          ls -la Frameworks/llama.xcframework
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

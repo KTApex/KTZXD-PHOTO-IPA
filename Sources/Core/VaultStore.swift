@@ -262,6 +262,7 @@ final class VaultStore: ObservableObject {
     }
 
     func lock() {
+        LocalAIManager.shared.unloadModel()
         isUnlocked = false
         isDecoySession = false
         activeKey = nil

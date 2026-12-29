@@ -3,6 +3,7 @@
 *.xcworkspace/
 build/
 DerivedData/
+Frameworks/
 Payload/
 *.ipa
 *.dSYM.zip

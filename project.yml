@@ -29,11 +29,20 @@ targets:
       - path: Sources
       - path: Resources/Assets.xcassets
       - path: Resources/LaunchScreen.storyboard
+    dependencies:
+      - framework: Frameworks/llama.xcframework
+        embed: false
+      - sdk: Accelerate.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketbooks.reader
         PRODUCT_NAME: PocketBooks
         INFOPLIST_FILE: Resources/Info.plist
         ENABLE_BITCODE: NO
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
     scheme:
       testTargets: []
