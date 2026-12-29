@@ -414,6 +414,7 @@ final class VaultStore: ObservableObject {
 
     func saveManifest() throws {
         guard let key = activeKey else { return }
+        lastActivityDate = Date()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let plain = try encoder.encode(manifest)
@@ -741,6 +742,7 @@ final class VaultStore: ObservableObject {
     }
 
     func loadThumbnailAsync(for item: VaultItem) async -> UIImage? {
+        lastActivityDate = Date()
         let cacheKey = item.id.uuidString as NSString
         if let cached = thumbCache.object(forKey: cacheKey) { return cached }
         guard let key = activeKey else { return nil }
@@ -768,6 +770,7 @@ final class VaultStore: ObservableObject {
     }
 
     func loadFullImageAsync(for item: VaultItem) async -> UIImage? {
+        lastActivityDate = Date()
         let cacheKey = item.id.uuidString as NSString
         if let cached = fullImageCache.object(forKey: cacheKey) { return cached }
         guard let key = activeKey else { return nil }

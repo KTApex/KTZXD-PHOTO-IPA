@@ -37,5 +37,8 @@ struct VaultRootView: View {
                 .tag(4)
         }
         .tint(.blue)
+        .onChange(of: selectedTab) { _ in
+            vault.recordInteraction()
+        }
     }
 }

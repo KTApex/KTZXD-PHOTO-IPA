@@ -32,9 +32,6 @@ struct PocketBooksApp: App {
                     VaultRootView()
                         .environmentObject(vault)
                         .transition(.opacity)
-                        .simultaneousGesture(
-                            TapGesture().onEnded { vault.recordInteraction() }
-                        )
                 } else {
                     disguiseShellView
                         .transition(.opacity)
