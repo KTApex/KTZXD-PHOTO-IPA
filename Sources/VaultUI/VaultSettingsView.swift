@@ -14,6 +14,24 @@ struct VaultSettingsView: View {
         NavigationStack {
             Form {
                 if !vault.isDecoySession {
+                    Section {
+                        Picker("Outer App Disguise", selection: Binding(
+                            get: { vault.activeDisguise },
+                            set: { newShell in
+                                vault.setDisguiseShell(newShell, applyAppIcon: true)
+                                feedbackMessage = "Disguise switched to \(newShell.rawValue) (+ matching App Icon)."
+                            }
+                        )) {
+                            ForEach(DisguiseShell.allCases) { shell in
+                                Text(shell.rawValue).tag(shell)
+                            }
+                        }
+                    } header: {
+                        Text("Multi-Disguise Shell & App Icon")
+                    } footer: {
+                        Text("Books: 5-tap 'Reading Now' or search code. Calculator: type PIN then '='. Notes: 5-tap 'Notes' or search code.")
+                    }
+
                     Section("Access & Stealth Triggers") {
                         HStack {
                             Text("Books Search Code")
@@ -83,6 +101,21 @@ struct VaultSettingsView: View {
                         }
 
                         if vault.hasDecoyPin {
+                            Button {
+                                Task {
+                                    do {
+                                        let added = try await vault.populateDecoyVaultWithHarmlessSamplesAsync()
+                                        feedbackMessage = added > 0
+                                            ? "Added \(added) harmless scenic wallpapers to Decoy Vault."
+                                            : "Decoy Vault already has sample wallpapers."
+                                    } catch {
+                                        feedbackMessage = error.localizedDescription
+                                    }
+                                }
+                            } label: {
+                                Label("Auto-Populate Decoy Vault (6 Wallpapers)", systemImage: "photo.stack")
+                            }
+
                             Button("Disable Decoy PIN", role: .destructive) {
                                 vault.removeDecoyPin()
                                 feedbackMessage = "Decoy PIN disabled."
@@ -110,6 +143,12 @@ struct VaultSettingsView: View {
                     }
                     Toggle("Block Screen Recording / AirPlay", isOn: binding(\.blockScreenRecording))
                     Toggle("Auto-Lock on Background", isOn: binding(\.autoLockOnBackground))
+                    Picker("Inactivity Auto-Lock", selection: binding(\.inactivityLockMinutes)) {
+                        Text("Off").tag(0)
+                        Text("1 Minute").tag(1)
+                        Text("3 Minutes").tag(3)
+                        Text("5 Minutes").tag(5)
+                    }
                     Toggle("Shake Phone to Lock", isOn: binding(\.shakeToLock))
                     Toggle("Flip Face-Down to Lock", isOn: binding(\.flipFaceDownToLock))
                     Toggle("Strip EXIF & GPS on Import", isOn: binding(\.stripExifOnImport))

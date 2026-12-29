@@ -15,34 +15,37 @@ final class VaultStore: ObservableObject {
     @Published var failedAttempts: Int = 0
     @Published var lockoutUntil: Date? = nil
     @Published var importProgressText: String? = nil
+    @Published var activeDisguise: DisguiseShell = DisguiseShell(rawValue: UserDefaults.standard.string(forKey: "pb_disguise_shell") ?? "Books") ?? .books
+    @Published var lastActivityDate: Date = Date()
 
-    private var activeKey: SymmetricKey?
-    private let thumbCache = NSCache<NSString, UIImage>()
-    private let fullImageCache = NSCache<NSString, UIImage>()
+    var activeKey: SymmetricKey?
+    let thumbCache = NSCache<NSString, UIImage>()
+    let fullImageCache = NSCache<NSString, UIImage>()
 
-    private let fileManager = FileManager.default
+    let fileManager = FileManager.default
 
-    private var baseSupportURL: URL {
+    var baseSupportURL: URL {
         fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
 
-    private var realVaultDirectory: URL {
+    var realVaultDirectory: URL {
         baseSupportURL.appendingPathComponent("PocketBooksVault", isDirectory: true)
     }
 
-    private var decoyVaultDirectory: URL {
+    var decoyVaultDirectory: URL {
         baseSupportURL.appendingPathComponent("PocketBooksDecoyVault", isDirectory: true)
     }
 
-    private var activeDirectory: URL {
+    var activeDirectory: URL {
         isDecoySession ? decoyVaultDirectory : realVaultDirectory
     }
 
-    private var blobsDirectory: URL { activeDirectory.appendingPathComponent("blobs", isDirectory: true) }
-    private var thumbsDirectory: URL { activeDirectory.appendingPathComponent("thumbs", isDirectory: true) }
-    private var docsDirectory: URL { activeDirectory.appendingPathComponent("docs", isDirectory: true) }
-    private var intrudersDirectory: URL { realVaultDirectory.appendingPathComponent("intruders", isDirectory: true) }
-    private var manifestURL: URL { activeDirectory.appendingPathComponent("manifest.enc") }
+    var blobsDirectory: URL { activeDirectory.appendingPathComponent("blobs", isDirectory: true) }
+    var thumbsDirectory: URL { activeDirectory.appendingPathComponent("thumbs", isDirectory: true) }
+    var docsDirectory: URL { activeDirectory.appendingPathComponent("docs", isDirectory: true) }
+    var audioDirectory: URL { activeDirectory.appendingPathComponent("audio", isDirectory: true) }
+    var intrudersDirectory: URL { realVaultDirectory.appendingPathComponent("intruders", isDirectory: true) }
+    var manifestURL: URL { activeDirectory.appendingPathComponent("manifest.enc") }
 
     init() {
         thumbCache.countLimit = 400
@@ -61,6 +64,7 @@ final class VaultStore: ObservableObject {
             root.appendingPathComponent("blobs", isDirectory: true),
             root.appendingPathComponent("thumbs", isDirectory: true),
             root.appendingPathComponent("docs", isDirectory: true),
+            root.appendingPathComponent("audio", isDirectory: true),
             root.appendingPathComponent("intruders", isDirectory: true)
         ]
         for dir in dirs {

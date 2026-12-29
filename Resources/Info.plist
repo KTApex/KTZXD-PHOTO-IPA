@@ -51,5 +51,7 @@
 	<string>Used to unlock your private library with Face ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Used to transfer photos, videos, and backups over your local Wi-Fi network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used to record private encrypted voice memos inside your vault.</string>
 </dict>
 </plist>

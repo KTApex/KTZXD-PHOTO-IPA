@@ -73,6 +73,11 @@ struct VaultBackupView: View {
     @State private var isError: Bool = false
     @State private var isProcessing: Bool = false
 
+    @State private var webdavURL: String = UserDefaults.standard.string(forKey: "pb_webdav_url") ?? ""
+    @State private var webdavUser: String = UserDefaults.standard.string(forKey: "pb_webdav_user") ?? ""
+    @State private var webdavPass: String = ""
+    @State private var webdavBackupPass: String = ""
+
     var body: some View {
         NavigationStack {
             Form {
@@ -84,6 +89,12 @@ struct VaultBackupView: View {
                     LabeledContent("Recently Deleted", value: "\(stats.trashCount) (\(formatBytes(stats.trashBytes)))")
                     LabeledContent("Total Encrypted", value: formatBytes(stats.totalBytes))
                         .fontWeight(.semibold)
+                    NavigationLink {
+                        VaultCleanerView()
+                            .environmentObject(vault)
+                    } label: {
+                        Label("Storage Cleaner, HEVC & Integrity Check", systemImage: "sparkles")
+                    }
                 }
 
                 // Wi-Fi Local Transfer (PC Browser <-> iPhone)
@@ -224,6 +235,35 @@ struct VaultBackupView: View {
                     Text("Select a PocketBooks .zip backup, enter its password, and tap Decrypt & Restore. Duplicates are automatically skipped via SHA-256.")
                 }
 
+                // Custom WebDAV / NAS Encrypted Sync
+                Section {
+                    TextField("WebDAV URL (https://nas/dav/vault)", text: $webdavURL)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                    TextField("Username (optional)", text: $webdavUser)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                    SecureField("Server Password (optional)", text: $webdavPass)
+                    SecureField("ZIP Encryption Password (min 6 chars)", text: $webdavBackupPass)
+
+                    Button {
+                        Task { await uploadToWebDAV() }
+                    } label: {
+                        HStack {
+                            Image(systemName: "externaldrive.badge.icloud")
+                            Text("Upload Encrypted ZIP to WebDAV / NAS")
+                            Spacer()
+                            if isProcessing { ProgressView() }
+                        }
+                    }
+                    .disabled(isProcessing || webdavURL.isEmpty || webdavBackupPass.count < 6)
+                } header: {
+                    Text("WebDAV / NAS Sync")
+                } footer: {
+                    Text("Uploads an AES-256 encrypted .zip archive directly to your own Nextcloud, Synology, or WebDAV server.")
+                }
+
                 if let message = statusMessage {
                     Section("Status") {
                         Text(message)
@@ -339,5 +379,27 @@ struct VaultBackupView: View {
 
     private func formatBytes(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func uploadToWebDAV() async {
+        statusMessage = nil
+        isProcessing = true
+        UserDefaults.standard.set(webdavURL, forKey: "pb_webdav_url")
+        UserDefaults.standard.set(webdavUser, forKey: "pb_webdav_user")
+        do {
+            let uploadedName = try await vault.uploadBackupToWebDAVAsync(
+                endpointURLString: webdavURL,
+                username: webdavUser,
+                webdavPassword: webdavPass,
+                backupPassword: webdavBackupPass
+            )
+            statusMessage = "Uploaded encrypted backup to WebDAV: \(uploadedName)"
+            isError = false
+            webdavBackupPass = ""
+        } catch {
+            statusMessage = "WebDAV upload failed: \(error.localizedDescription)"
+            isError = true
+        }
+        isProcessing = false
     }
 }

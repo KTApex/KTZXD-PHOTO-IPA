@@ -22,13 +22,17 @@ struct VaultDocsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Section", selection: $segment) {
-                    Text("Notes (\(vault.manifest.notes.count))").tag(0)
-                    Text("PDF Docs (\(vault.manifest.documents.count))").tag(1)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        toolPill("Notes (\(vault.manifest.notes.count))", index: 0, icon: "note.text")
+                        toolPill("PDFs (\(vault.manifest.documents.count))", index: 1, icon: "doc.richtext")
+                        toolPill("Audio (\(vault.manifest.voiceMemos.count))", index: 2, icon: "mic.fill")
+                        toolPill("Contacts (\(vault.manifest.contacts.count))", index: 3, icon: "person.2.fill")
+                        toolPill("Browser", index: 4, icon: "globe")
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
 
                 if let banner = statusBanner {
                     Text(banner)
@@ -42,21 +46,32 @@ struct VaultDocsView: View {
 
                 if segment == 0 {
                     notesListView
-                } else {
+                } else if segment == 1 {
                     documentsListView
+                } else if segment == 2 {
+                    VaultVoiceMemosView()
+                        .environmentObject(vault)
+                } else if segment == 3 {
+                    VaultContactsView()
+                        .environmentObject(vault)
+                } else {
+                    PrivateBrowserView()
+                        .environmentObject(vault)
                 }
             }
-            .navigationTitle("Notes & Docs")
+            .navigationTitle("Vault+")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        if segment == 0 {
-                            showNewNoteSheet = true
-                        } else {
-                            showPDFImporter = true
+                    if segment == 0 || segment == 1 {
+                        Button {
+                            if segment == 0 {
+                                showNewNoteSheet = true
+                            } else {
+                                showPDFImporter = true
+                            }
+                        } label: {
+                            Image(systemName: "plus")
                         }
-                    } label: {
-                        Image(systemName: "plus")
                     }
                     Button {
                         vault.lock()
@@ -89,6 +104,23 @@ struct VaultDocsView: View {
                     .environmentObject(vault)
             }
         }
+    }
+
+    private func toolPill(_ title: String, index: Int, icon: String) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                segment = index
+            }
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(segment == index ? Color.blue : Color(.secondarySystemBackground))
+                .foregroundColor(segment == index ? .white : .primary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder

@@ -17,6 +17,7 @@ struct VaultSlideshowView: View {
     @State private var transitionStyle: SlideshowTransition = .kenBurns
     @State private var shuffleEnabled: Bool = false
     @State private var loopEnabled: Bool = true
+    @State private var showDateOverlay: Bool = true
     @State private var timer: Timer? = nil
 
     var body: some View {
@@ -39,6 +40,26 @@ struct VaultSlideshowView: View {
                     .animation(.easeInOut(duration: 0.55), value: currentIndex)
             } else {
                 ProgressView().tint(.white)
+            }
+
+            if showDateOverlay && !showControls && queue.indices.contains(currentIndex) {
+                let item = queue[currentIndex]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.createdAt.formatted(date: .long, time: .omitted))
+                        .font(.subheadline.weight(.semibold))
+                    if !item.caption.isEmpty {
+                        Text(item.caption)
+                            .font(.caption)
+                            .opacity(0.85)
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.black.opacity(0.45))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(20)
             }
 
             if showControls {
@@ -73,6 +94,7 @@ struct VaultSlideshowView: View {
                             }
                             Toggle("Shuffle", isOn: $shuffleEnabled)
                             Toggle("Loop", isOn: $loopEnabled)
+                            Toggle("Date & Caption Overlay", isOn: $showDateOverlay)
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.headline)
@@ -129,6 +151,7 @@ struct VaultSlideshowView: View {
             transitionStyle = vault.manifest.settings.slideshowTransition
             shuffleEnabled = vault.manifest.settings.slideshowShuffle
             loopEnabled = vault.manifest.settings.slideshowLoop
+            showDateOverlay = vault.manifest.settings.slideshowShowDateOverlay
             rebuildQueue()
             loadCurrentImageAsync()
             startTimer()

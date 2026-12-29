@@ -26,6 +26,7 @@ struct VaultGridCell: View {
     let item: VaultItem
     let isSelecting: Bool
     let isSelected: Bool
+    var isBlurred: Bool = false
     let onTap: () -> Void
 
     @State private var thumb: UIImage? = nil
@@ -39,6 +40,7 @@ struct VaultGridCell: View {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
+                        .blur(radius: isBlurred ? 16 : 0)
                 } else {
                     Image(systemName: item.mediaType == .video ? "video.fill" : "photo")
                         .foregroundColor(.secondary.opacity(0.45))
@@ -112,6 +114,8 @@ struct VaultLibraryView: View {
     @State private var searchQuery: String = ""
 
     @State private var isSelecting: Bool = false
+    @State private var isPrivacyBlurred: Bool = false
+    @State private var comparePair: [VaultItem]? = nil
     @State private var selectedIds: Set<UUID> = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPhotosPicker: Bool = false
@@ -242,6 +246,7 @@ struct VaultLibraryView: View {
                                     item: item,
                                     isSelecting: isSelecting,
                                     isSelected: selectedIds.contains(item.id),
+                                    isBlurred: isPrivacyBlurred,
                                     onTap: { handleCellTap(item) }
                                 )
                             }
@@ -262,6 +267,14 @@ struct VaultLibraryView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !displayedItems.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isPrivacyBlurred.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isPrivacyBlurred ? "eye.slash.fill" : "eye")
+                    }
+
                     Button(isSelecting ? "Done" : "Select") {
                         withAnimation {
                             isSelecting.toggle()
@@ -358,6 +371,15 @@ struct VaultLibraryView: View {
                     .environmentObject(vault)
             }
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { comparePair != nil },
+            set: { if !$0 { comparePair = nil } }
+        )) {
+            if let pair = comparePair, pair.count == 2 {
+                PhotoCompareSheet(leftItem: pair[0], rightItem: pair[1])
+                    .environmentObject(vault)
+            }
+        }
         .sheet(isPresented: $showAlbumPickerSheet) {
             AddToAlbumSheet(itemIds: selectedIds) {
                 isSelecting = false
@@ -409,6 +431,7 @@ struct VaultLibraryView: View {
                                 item: item,
                                 isSelecting: isSelecting,
                                 isSelected: selectedIds.contains(item.id),
+                                isBlurred: isPrivacyBlurred,
                                 onTap: { handleCellTap(item) }
                             )
                         }
@@ -443,7 +466,21 @@ struct VaultLibraryView: View {
     @ViewBuilder
     private var bottomFloatingControls: some View {
         if isSelecting {
-            HStack(spacing: 22) {
+            HStack(spacing: 18) {
+                if selectedIds.count == 2 {
+                    let chosenPhotos = displayedItems.filter { selectedIds.contains($0.id) && $0.mediaType == .photo }
+                    if chosenPhotos.count == 2 {
+                        Button {
+                            comparePair = chosenPhotos
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: "rectangle.split.2x1")
+                                Text("Compare").font(.caption2)
+                            }
+                        }
+                    }
+                }
+
                 Button {
                     let chosen = displayedItems.filter { selectedIds.contains($0.id) }
                     startSlideshow(with: chosen)
@@ -600,6 +637,75 @@ struct VaultLibraryView: View {
         if imported > 0 && !assetIds.isEmpty {
             pendingDeleteOriginals = assetIds
             showDeleteOriginalsAlert = true
+        }
+    }
+}
+
+// MARK: - Side-by-Side Photo Compare
+
+struct PhotoCompareSheet: View {
+    @EnvironmentObject var vault: VaultStore
+    @Environment(\.dismiss) private var dismiss
+
+    let leftItem: VaultItem
+    let rightItem: VaultItem
+
+    @State private var leftImg: UIImage? = nil
+    @State private var rightImg: UIImage? = nil
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { geo in
+                let isLandscape = geo.size.width > geo.size.height
+                Group {
+                    if isLandscape {
+                        HStack(spacing: 4) {
+                            comparePane(img: leftImg, item: leftItem)
+                            comparePane(img: rightImg, item: rightItem)
+                        }
+                    } else {
+                        VStack(spacing: 4) {
+                            comparePane(img: leftImg, item: leftItem)
+                            comparePane(img: rightImg, item: rightItem)
+                        }
+                    }
+                }
+                .background(Color.black)
+            }
+            .navigationTitle("Compare Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                leftImg = await vault.loadFullImageAsync(for: leftItem)
+                rightImg = await vault.loadFullImageAsync(for: rightItem)
+            }
+        }
+    }
+
+    private func comparePane(img: UIImage?, item: VaultItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.black
+            if let ui = img {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Text("\(item.originalFilename) • \(item.width)×\(item.height)")
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.6))
+                .clipShape(Capsule())
+                .padding(8)
         }
     }
 }

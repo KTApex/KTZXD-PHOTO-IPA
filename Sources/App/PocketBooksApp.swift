@@ -19,6 +19,8 @@ struct PocketBooksApp: App {
     @StateObject private var vault = VaultStore()
     @Environment(\.scenePhase) private var scenePhase
 
+    private let inactivityTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
     init() {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
     }
@@ -30,16 +32,29 @@ struct PocketBooksApp: App {
                     VaultRootView()
                         .environmentObject(vault)
                         .transition(.opacity)
+                        .simultaneousGesture(
+                            TapGesture().onEnded { vault.recordInteraction() }
+                        )
                 } else {
-                    BooksShellView()
-                        .environmentObject(vault)
+                    disguiseShellView
                         .transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: vault.isUnlocked)
+            .onChange(of: vault.isUnlocked) { unlocked in
+                if unlocked { vault.recordInteraction() }
+            }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .inactive || newPhase == .background {
                     if vault.isUnlocked && vault.manifest.settings.autoLockOnBackground {
+                        vault.lock()
+                    }
+                }
+            }
+            .onReceive(inactivityTimer) { _ in
+                let minutes = vault.manifest.settings.inactivityLockMinutes
+                if vault.isUnlocked && minutes > 0 {
+                    if Date().timeIntervalSince(vault.lastActivityDate) >= Double(minutes * 60) {
                         vault.lock()
                     }
                 }
@@ -71,6 +86,21 @@ struct PocketBooksApp: App {
                     vault.logSecurityEvent("Screenshot Detected")
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var disguiseShellView: some View {
+        switch vault.activeDisguise {
+        case .books:
+            BooksShellView()
+                .environmentObject(vault)
+        case .calculator:
+            CalculatorShellView()
+                .environmentObject(vault)
+        case .notes:
+            NotesShellView()
+                .environmentObject(vault)
         }
     }
 }

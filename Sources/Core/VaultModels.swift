@@ -167,6 +167,46 @@ enum SlideshowTransition: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum DisguiseShell: String, Codable, CaseIterable, Identifiable {
+    case books = "Books"
+    case calculator = "Calculator"
+    case notes = "Notes"
+
+    var id: String { rawValue }
+
+    var iconName: String? {
+        switch self {
+        case .books: return nil // Default AppIcon
+        case .calculator: return "CalculatorIcon"
+        case .notes: return "NotesIcon"
+        }
+    }
+}
+
+struct VaultContact: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var name: String
+    var phone: String
+    var email: String
+    var note: String
+    let createdAt: Date
+}
+
+struct VaultVoiceMemo: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var title: String
+    let duration: Double
+    let byteSize: Int64
+    let createdAt: Date
+}
+
+struct VaultIntegrityReport {
+    let totalChecked: Int
+    let missingBlobs: Int
+    let orphanFilesRemoved: Int
+    let orphanBytesReclaimed: Int64
+}
+
 enum VaultSortOrder: String, Codable, CaseIterable, Identifiable {
     case newest = "Newest First"
     case oldest = "Oldest First"
@@ -190,6 +230,8 @@ struct VaultSettings: Codable, Equatable {
     var slideshowTransition: SlideshowTransition = .kenBurns
     var slideshowShuffle: Bool = false
     var slideshowLoop: Bool = true
+    var slideshowShowDateOverlay: Bool = true
+    var inactivityLockMinutes: Int = 0 // 0 = Off, 1, 3, 5
 
     init() {}
 
@@ -209,15 +251,19 @@ struct VaultSettings: Codable, Equatable {
         slideshowTransition = try c.decodeIfPresent(SlideshowTransition.self, forKey: .slideshowTransition) ?? .kenBurns
         slideshowShuffle = try c.decodeIfPresent(Bool.self, forKey: .slideshowShuffle) ?? false
         slideshowLoop = try c.decodeIfPresent(Bool.self, forKey: .slideshowLoop) ?? true
+        slideshowShowDateOverlay = try c.decodeIfPresent(Bool.self, forKey: .slideshowShowDateOverlay) ?? true
+        inactivityLockMinutes = try c.decodeIfPresent(Int.self, forKey: .inactivityLockMinutes) ?? 0
     }
 }
 
 struct VaultManifest: Codable {
-    var version: Int = 2
+    var version: Int = 3
     var items: [VaultItem] = []
     var albums: [VaultAlbum] = []
     var notes: [VaultNote] = []
     var documents: [VaultDocument] = []
+    var contacts: [VaultContact] = []
+    var voiceMemos: [VaultVoiceMemo] = []
     var settings: VaultSettings = VaultSettings()
     var breakInAttempts: [BreakInAttempt] = []
 
@@ -230,6 +276,8 @@ struct VaultManifest: Codable {
         albums = try c.decodeIfPresent([VaultAlbum].self, forKey: .albums) ?? []
         notes = try c.decodeIfPresent([VaultNote].self, forKey: .notes) ?? []
         documents = try c.decodeIfPresent([VaultDocument].self, forKey: .documents) ?? []
+        contacts = try c.decodeIfPresent([VaultContact].self, forKey: .contacts) ?? []
+        voiceMemos = try c.decodeIfPresent([VaultVoiceMemo].self, forKey: .voiceMemos) ?? []
         settings = try c.decodeIfPresent(VaultSettings.self, forKey: .settings) ?? VaultSettings()
         breakInAttempts = try c.decodeIfPresent([BreakInAttempt].self, forKey: .breakInAttempts) ?? []
     }
