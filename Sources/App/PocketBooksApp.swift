@@ -18,6 +18,7 @@ extension UIWindow {
 struct PocketBooksApp: App {
     @StateObject private var vault = VaultStore()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showPrivacyCover: Bool = false
 
     private let inactivityTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
@@ -27,25 +28,47 @@ struct PocketBooksApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if vault.isUnlocked {
-                    VaultRootView()
-                        .environmentObject(vault)
-                        .transition(.opacity)
-                } else {
+            ZStack {
+                Group {
+                    if vault.isUnlocked {
+                        VaultRootView()
+                            .environmentObject(vault)
+                            .transition(.opacity)
+                    } else {
+                        disguiseShellView
+                            .transition(.opacity)
+                    }
+                }
+
+                // Cover app-switcher snapshot on .inactive without kicking the user out on system popups
+                if vault.isUnlocked && showPrivacyCover {
                     disguiseShellView
+                        .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: vault.isUnlocked)
             .onChange(of: vault.isUnlocked) { unlocked in
-                if unlocked { vault.recordInteraction() }
+                if unlocked {
+                    vault.recordInteraction()
+                    showPrivacyCover = false
+                }
             }
             .onChange(of: scenePhase) { newPhase in
-                if newPhase == .inactive || newPhase == .background {
+                switch newPhase {
+                case .active:
+                    showPrivacyCover = false
+                case .inactive:
+                    if vault.isUnlocked && vault.manifest.settings.autoLockOnBackground {
+                        showPrivacyCover = true
+                    }
+                case .background:
+                    showPrivacyCover = false
                     if vault.isUnlocked && vault.manifest.settings.autoLockOnBackground {
                         vault.lock()
                     }
+                @unknown default:
+                    break
                 }
             }
             .onReceive(inactivityTimer) { _ in

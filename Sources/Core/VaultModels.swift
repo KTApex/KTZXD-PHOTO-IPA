@@ -297,8 +297,8 @@ enum VaultSortOrder: String, Codable, CaseIterable, Identifiable {
 struct VaultSettings: Codable, Equatable {
     var faceIDEnabled: Bool = true
     var autoLockOnBackground: Bool = true
-    var shakeToLock: Bool = true
-    var flipFaceDownToLock: Bool = true
+    var shakeToLock: Bool = false
+    var flipFaceDownToLock: Bool = false
     var blockScreenRecording: Bool = true
     var intruderSelfieEnabled: Bool = true
     var stripExifOnImport: Bool = true
@@ -318,8 +318,8 @@ struct VaultSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         faceIDEnabled = try c.decodeIfPresent(Bool.self, forKey: .faceIDEnabled) ?? true
         autoLockOnBackground = try c.decodeIfPresent(Bool.self, forKey: .autoLockOnBackground) ?? true
-        shakeToLock = try c.decodeIfPresent(Bool.self, forKey: .shakeToLock) ?? true
-        flipFaceDownToLock = try c.decodeIfPresent(Bool.self, forKey: .flipFaceDownToLock) ?? true
+        shakeToLock = try c.decodeIfPresent(Bool.self, forKey: .shakeToLock) ?? false
+        flipFaceDownToLock = try c.decodeIfPresent(Bool.self, forKey: .flipFaceDownToLock) ?? false
         blockScreenRecording = try c.decodeIfPresent(Bool.self, forKey: .blockScreenRecording) ?? true
         intruderSelfieEnabled = try c.decodeIfPresent(Bool.self, forKey: .intruderSelfieEnabled) ?? true
         stripExifOnImport = try c.decodeIfPresent(Bool.self, forKey: .stripExifOnImport) ?? true
