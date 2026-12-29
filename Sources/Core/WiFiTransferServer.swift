@@ -2,6 +2,8 @@ import Foundation
 import Network
 import Darwin
 
+private let wifiTransferQueue = DispatchQueue(label: "com.pocketbooks.wifitransfer", qos: .userInitiated)
+
 /// Zero-dependency local LAN HTTP server built on Apple's Network framework (NWListener).
 /// Allows drag-and-drop media uploads from a PC browser straight into the encrypted vault,
 /// and encrypted ZIP backup downloads over local Wi-Fi (100% offline LAN).
@@ -14,7 +16,6 @@ final class WiFiTransferServer: ObservableObject {
 
     private var listener: NWListener?
     private weak var vault: VaultStore?
-    private let queue = DispatchQueue(label: "com.pocketbooks.wifitransfer", qos: .userInitiated)
 
     func start(vault: VaultStore, port: UInt16 = 8080) {
         stop()
@@ -53,7 +54,7 @@ final class WiFiTransferServer: ObservableObject {
                 self?.handleConnection(connection)
             }
 
-            newListener.start(queue: queue)
+            newListener.start(queue: wifiTransferQueue)
             self.listener = newListener
         } catch {
             lastEvent = "Could not start Wi-Fi server: \(error.localizedDescription)"
@@ -68,12 +69,12 @@ final class WiFiTransferServer: ObservableObject {
         serverURL = ""
     }
 
-    private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
+    private nonisolated func handleConnection(_ connection: NWConnection) {
+        connection.start(queue: wifiTransferQueue)
         receiveHTTPRequest(on: connection, buffer: Data())
     }
 
-    private func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
+    private nonisolated func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
             var current = buffer
@@ -232,14 +233,15 @@ final class WiFiTransferServer: ObservableObject {
 
         for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
             let interface = ptr.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
+            guard let ifaAddr = interface.ifa_addr else { continue }
+            let addrFamily = ifaAddr.pointee.sa_family
             if addrFamily == UInt8(AF_INET) {
                 let name = String(cString: interface.ifa_name)
                 if name == "en0" || name == "en1" {
                     var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     getnameinfo(
-                        interface.ifa_addr,
-                        socklen_t(interface.ifa_addr.pointee.sa_len),
+                        ifaAddr,
+                        socklen_t(ifaAddr.pointee.sa_len),
                         &hostname,
                         socklen_t(hostname.count),
                         nil,

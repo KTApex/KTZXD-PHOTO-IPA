@@ -110,13 +110,18 @@ struct VaultAlbumsView: View {
                 }
             }
             .navigationTitle("Albums")
-            .navigationDestination(item: $openedLockedAlbum) { album in
-                VaultLibraryView(
-                    title: album.name,
-                    filterItems: vault.items(in: album),
-                    targetAlbumId: album.id,
-                    embedInNavigationStack: false
-                )
+            .navigationDestination(isPresented: Binding(
+                get: { openedLockedAlbum != nil },
+                set: { if !$0 { openedLockedAlbum = nil } }
+            )) {
+                if let album = openedLockedAlbum {
+                    VaultLibraryView(
+                        title: album.name,
+                        filterItems: vault.items(in: album),
+                        targetAlbumId: album.id,
+                        embedInNavigationStack: false
+                    )
+                }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {

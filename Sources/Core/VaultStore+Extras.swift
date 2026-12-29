@@ -149,7 +149,11 @@ extension VaultStore {
         exporter.outputFileType = .mp4
         exporter.shouldOptimizeForNetworkUse = true
 
-        await exporter.export()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            exporter.exportAsynchronously {
+                continuation.resume()
+            }
+        }
         guard exporter.status == .completed,
               let compressedData = try? Data(contentsOf: outURL) else {
             throw NSError(domain: "PocketBooks", code: 3, userInfo: [NSLocalizedDescriptionKey: exporter.error?.localizedDescription ?? "Compression failed."])
