@@ -1,8 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct ZipBackupDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.zip] }
+    static var readableContentTypes: [UTType] { [.zip, .archive, .data] }
     var data: Data
 
     init(data: Data) {
@@ -18,6 +19,42 @@ struct ZipBackupDocument: FileDocument {
     }
 }
 
+/// Native UIDocumentPickerViewController wrapper with `asCopy: true` so iCloud/Files/USB backups
+/// are always selectable (never greyed out) and readable without security-scope failures.
+struct BackupFilePicker: UIViewControllerRepresentable {
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType] = [.zip, .archive, .data, .item]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: BackupFilePicker
+        init(_ parent: BackupFilePicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first {
+                parent.onPick(url)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
+        }
+    }
+}
+
 struct VaultBackupView: View {
     @EnvironmentObject var vault: VaultStore
 
@@ -26,10 +63,10 @@ struct VaultBackupView: View {
     @State private var exportDocument: ZipBackupDocument? = nil
     @State private var showExporter: Bool = false
 
-    @State private var showImporter: Bool = false
+    @State private var showFilePicker: Bool = false
     @State private var pendingImportData: Data? = nil
+    @State private var pendingImportName: String? = nil
     @State private var importPassword: String = ""
-    @State private var showImportPasswordSheet: Bool = false
 
     @State private var statusMessage: String? = nil
     @State private var isError: Bool = false
@@ -62,23 +99,82 @@ struct VaultBackupView: View {
                         }
                     }
                     .disabled(isProcessing || vault.manifest.items.isEmpty)
+                    .fileExporter(
+                        isPresented: $showExporter,
+                        document: exportDocument,
+                        contentType: .zip,
+                        defaultFilename: defaultBackupFilename()
+                    ) { result in
+                        switch result {
+                        case .success(let url):
+                            statusMessage = "Encrypted backup saved: \(url.lastPathComponent)"
+                            isError = false
+                            exportPassword = ""
+                            confirmExportPassword = ""
+                        case .failure(let error):
+                            statusMessage = "Save cancelled or failed: \(error.localizedDescription)"
+                            isError = true
+                        }
+                        exportDocument = nil
+                    }
                 } header: {
                     Text("Local Export (.zip)")
                 } footer: {
-                    Text("Exports all vault albums, photos, and videos into a standard .zip archive with AES-256-GCM encrypted contents. Save to iPhone Files, USB, or SD card.")
+                    Text("Exports all vault albums, photos, and videos into a .zip archive with AES-256-GCM encrypted contents. Save to iPhone Files, USB, or SD card.")
                 }
 
                 Section {
                     Button {
-                        showImporter = true
+                        statusMessage = nil
+                        showFilePicker = true
                     } label: {
-                        Label("Import & Restore from ZIP Backup", systemImage: "arrow.up.doc.fill")
+                        Label(
+                            pendingImportName == nil ? "Select ZIP Backup File" : "Change Selected ZIP File",
+                            systemImage: "arrow.up.doc.fill"
+                        )
                     }
                     .disabled(isProcessing)
+
+                    if let filename = pendingImportName, let data = pendingImportData {
+                        HStack {
+                            Image(systemName: "doc.zipper")
+                                .foregroundColor(.blue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(filename)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text(formatBytes(Int64(data.count)))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                clearPendingImport()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        SecureField("Enter Backup Password", text: $importPassword)
+
+                        Button {
+                            performRestore()
+                        } label: {
+                            HStack {
+                                Image(systemName: "lock.open.fill")
+                                Text("Decrypt & Restore Backup")
+                                Spacer()
+                                if isProcessing { ProgressView() }
+                            }
+                        }
+                        .disabled(importPassword.isEmpty || isProcessing)
+                    }
                 } header: {
                     Text("Local Restore (.zip)")
                 } footer: {
-                    Text("Restores albums and media from an encrypted PocketBooks ZIP backup. Existing items are automatically skipped using SHA-256 deduplication.")
+                    Text("Select a PocketBooks .zip backup, enter its backup password, and tap Decrypt & Restore. Existing items are skipped automatically using SHA-256 deduplication.")
                 }
 
                 if let message = statusMessage {
@@ -99,71 +195,44 @@ struct VaultBackupView: View {
                     }
                 }
             }
-            .fileExporter(
-                isPresented: $showExporter,
-                document: exportDocument,
-                contentType: .zip,
-                defaultFilename: defaultBackupFilename()
-            ) { result in
-                switch result {
-                case .success(let url):
-                    statusMessage = "Encrypted backup saved: \(url.lastPathComponent)"
-                    isError = false
-                    exportPassword = ""
-                    confirmExportPassword = ""
-                case .failure(let error):
-                    statusMessage = "Save cancelled or failed: \(error.localizedDescription)"
-                    isError = true
-                }
-                exportDocument = nil
-            }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.zip],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    let granted = url.startAccessingSecurityScopedResource()
-                    defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    if let data = try? Data(contentsOf: url) {
-                        pendingImportData = data
-                        importPassword = ""
-                        showImportPasswordSheet = true
-                    } else {
-                        statusMessage = "Could not read selected ZIP file."
-                        isError = true
+            .sheet(isPresented: $showFilePicker) {
+                BackupFilePicker(
+                    onPick: { url in
+                        showFilePicker = false
+                        loadPickedBackup(from: url)
+                    },
+                    onCancel: {
+                        showFilePicker = false
                     }
-                case .failure(let error):
-                    statusMessage = "Import failed: \(error.localizedDescription)"
-                    isError = true
-                }
-            }
-            .sheet(isPresented: $showImportPasswordSheet) {
-                NavigationStack {
-                    Form {
-                        Section("Enter Backup Password") {
-                            SecureField("Backup Password", text: $importPassword)
-                        }
-                        Button("Decrypt & Restore") {
-                            performRestore()
-                        }
-                        .disabled(importPassword.isEmpty)
-                    }
-                    .navigationTitle("Restore Backup")
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Cancel") {
-                                pendingImportData = nil
-                                showImportPasswordSheet = false
-                            }
-                        }
-                    }
-                }
-                .presentationDetents([.medium])
+                )
             }
         }
+    }
+
+    private func loadPickedBackup(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+            pendingImportData = data
+            pendingImportName = url.lastPathComponent
+            importPassword = ""
+            statusMessage = "Backup selected (\(url.lastPathComponent)). Enter password below to restore."
+            isError = false
+        } catch {
+            statusMessage = "Could not read selected file: \(error.localizedDescription)"
+            isError = true
+        }
+    }
+
+    private func clearPendingImport() {
+        pendingImportData = nil
+        pendingImportName = nil
+        importPassword = ""
     }
 
     private func prepareEncryptedExport() {
@@ -193,25 +262,23 @@ struct VaultBackupView: View {
 
     private func performRestore() {
         guard let zipData = pendingImportData else { return }
-        showImportPasswordSheet = false
         isProcessing = true
         do {
             let summary = try vault.restoreFromEncryptedZip(zipData: zipData, password: importPassword)
             statusMessage = "Restored \(summary.restoredItems) item(s) and \(summary.restoredAlbums) album(s). Skipped \(summary.skippedDuplicates) duplicate(s)."
             isError = false
+            clearPendingImport()
         } catch {
             statusMessage = error.localizedDescription
             isError = true
         }
-        pendingImportData = nil
-        importPassword = ""
         isProcessing = false
     }
 
     private func defaultBackupFilename() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HHmm"
-        return "PocketBooks_Backup_\(formatter.string(from: Date()))"
+        return "PocketBooks_Backup_\(formatter.string(from: Date())).zip"
     }
 
     private func formatBytes(_ bytes: Int64) -> String {
