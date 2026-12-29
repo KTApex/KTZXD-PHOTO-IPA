@@ -124,13 +124,14 @@ struct LiquidFloatingTabBar: View {
     let items: [TabItem] = [
         TabItem(id: 0, title: "Library", icon: "photo.fill.on.rectangle.fill"),
         TabItem(id: 1, title: "Albums", icon: "rectangle.stack.fill"),
-        TabItem(id: 2, title: "Vault+", icon: "sparkles.rectangle.stack.fill"),
-        TabItem(id: 3, title: "Backup", icon: "archivebox.fill"),
-        TabItem(id: 4, title: "Settings", icon: "gearshape.fill")
+        TabItem(id: 2, title: "AI", icon: "cpu.fill"),
+        TabItem(id: 3, title: "Vault+", icon: "sparkles.rectangle.stack.fill"),
+        TabItem(id: 4, title: "Backup", icon: "archivebox.fill"),
+        TabItem(id: 5, title: "Settings", icon: "gearshape.fill")
     ]
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(items) { item in
                 let isSelected = (selectedTab == item.id)
                 Button {
@@ -142,11 +143,12 @@ struct LiquidFloatingTabBar: View {
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
+                            .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
                             .scaleEffect(isSelected ? 1.08 : 1.0)
                         Text(item.title)
-                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundColor(isSelected ? .white : (colorScheme == .dark ? .white.opacity(0.68) : .primary.opacity(0.65)))
                     .frame(maxWidth: .infinity)

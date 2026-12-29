@@ -46,6 +46,8 @@ extension VaultStore {
         title: String,
         notes: String,
         eventDate: Date,
+        category: String = "Birthday",
+        repeatYearly: Bool = true,
         remindWeekBefore: Bool,
         remindDayBefore: Bool,
         remindAtTime: Bool,
@@ -57,6 +59,8 @@ extension VaultStore {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
             eventDate: eventDate,
+            category: category,
+            repeatYearly: repeatYearly,
             remindWeekBefore: remindWeekBefore,
             remindDayBefore: remindDayBefore,
             remindAtTime: remindAtTime,
@@ -64,7 +68,7 @@ extension VaultStore {
             createdAt: Date()
         )
         manifest.calendarEvents.append(event)
-        manifest.calendarEvents.sort { $0.eventDate < $1.eventDate }
+        manifest.calendarEvents.sort { $0.nextOccurrenceDate < $1.nextOccurrenceDate }
         try? saveManifest()
         if granted {
             ReminderNotificationService.scheduleReminders(for: event)

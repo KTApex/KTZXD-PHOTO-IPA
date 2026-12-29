@@ -16,8 +16,29 @@ struct VaultRootView: View {
                 case 1:
                     VaultAlbumsView()
                 case 2:
-                    VaultDocsView()
+                    NavigationStack {
+                        ZStack {
+                            LiquidBackground()
+                            VStack(spacing: 0) {
+                                PrivateAIChatView()
+                                Spacer().frame(height: 76)
+                            }
+                        }
+                        .navigationTitle("Private AI")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button {
+                                    vault.lock()
+                                } label: {
+                                    Image(systemName: "lock.fill")
+                                }
+                            }
+                        }
+                    }
                 case 3:
+                    VaultDocsView()
+                case 4:
                     VaultBackupView()
                 default:
                     VaultSettingsView()

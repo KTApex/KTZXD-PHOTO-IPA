@@ -205,11 +205,78 @@ struct VaultCalendarEvent: Identifiable, Codable, Equatable, Hashable {
     var title: String
     var notes: String
     var eventDate: Date
+    var category: String = "Birthday"
+    var repeatYearly: Bool = true
     var remindWeekBefore: Bool
     var remindDayBefore: Bool
     var remindAtTime: Bool
     var stealthNotification: Bool
     let createdAt: Date
+
+    init(
+        id: UUID,
+        title: String,
+        notes: String,
+        eventDate: Date,
+        category: String = "Birthday",
+        repeatYearly: Bool = true,
+        remindWeekBefore: Bool,
+        remindDayBefore: Bool,
+        remindAtTime: Bool,
+        stealthNotification: Bool,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.title = title
+        self.notes = notes
+        self.eventDate = eventDate
+        self.category = category
+        self.repeatYearly = repeatYearly
+        self.remindWeekBefore = remindWeekBefore
+        self.remindDayBefore = remindDayBefore
+        self.remindAtTime = remindAtTime
+        self.stealthNotification = stealthNotification
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        eventDate = try c.decode(Date.self, forKey: .eventDate)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Reminder"
+        repeatYearly = try c.decodeIfPresent(Bool.self, forKey: .repeatYearly) ?? false
+        remindWeekBefore = try c.decodeIfPresent(Bool.self, forKey: .remindWeekBefore) ?? true
+        remindDayBefore = try c.decodeIfPresent(Bool.self, forKey: .remindDayBefore) ?? true
+        remindAtTime = try c.decodeIfPresent(Bool.self, forKey: .remindAtTime) ?? true
+        stealthNotification = try c.decodeIfPresent(Bool.self, forKey: .stealthNotification) ?? true
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+
+    /// Computes the next upcoming date (for yearly repeating events like birthdays on 11/13).
+    var nextOccurrenceDate: Date {
+        let cal = Calendar.current
+        if !repeatYearly { return eventDate }
+        let now = Date()
+        var comps = cal.dateComponents([.month, .day, .hour, .minute], from: eventDate)
+        comps.year = cal.component(.year, from: now)
+        if let thisYear = cal.date(from: comps) {
+            if cal.isDate(thisYear, inSameDayAs: now) || thisYear >= now {
+                return thisYear
+            }
+            comps.year = (comps.year ?? 2026) + 1
+            return cal.date(from: comps) ?? thisYear
+        }
+        return eventDate
+    }
+
+    var daysUntilNextOccurrence: Int {
+        let cal = Calendar.current
+        let startToday = cal.startOfDay(for: Date())
+        let startTarget = cal.startOfDay(for: nextOccurrenceDate)
+        return cal.dateComponents([.day], from: startToday, to: startTarget).day ?? 0
+    }
 }
 
 struct VaultIntegrityReport {
