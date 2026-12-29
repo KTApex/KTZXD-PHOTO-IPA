@@ -179,7 +179,7 @@ struct PrivateAIChatView: View {
                     LabeledContent("Free Storage", value: String(format: "%.1f GB", p.freeStorageGB))
                         .font(.caption)
 
-                    Text(p.recommendationSummary)
+                    Text(p.tier.recommendationSummary)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(.top, 2)

@@ -135,7 +135,7 @@ final class LlamaInferenceContext: @unchecked Sendable {
             llama_tokenize(vocab, cstr, Int32(utf8Count), &tokens, Int32(maxPromptTokens), true, true)
         }
         guard nPrompt > 0 else { return }
-        var promptTokens = Array(tokens.prefix(Int(nPrompt)))
+        let promptTokens = Array(tokens.prefix(Int(nPrompt)))
 
         // Evaluate prompt in chunks of 256
         let chunkSize = 256
