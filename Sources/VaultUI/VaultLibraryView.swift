@@ -102,6 +102,7 @@ struct VaultGridCell: View {
 
 struct VaultLibraryView: View {
     @EnvironmentObject var vault: VaultStore
+    @ObservedObject private var theme = LiquidThemeManager.shared
 
     var title: String = "Library"
     var filterItems: [VaultItem]? = nil
@@ -181,6 +182,8 @@ struct VaultLibraryView: View {
 
     private var mainContent: some View {
         ZStack(alignment: .bottom) {
+            LiquidBackground()
+
             if displayedItems.isEmpty && searchQuery.isEmpty && mediaFilter == .all {
                 emptyStateView
             } else {
@@ -217,11 +220,17 @@ struct VaultLibraryView: View {
                                 } label: {
                                     Text(f.rawValue)
                                         .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(mediaFilter == f ? Color.blue : Color(.secondarySystemBackground))
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 7)
+                                        .background {
+                                            if mediaFilter == f {
+                                                Capsule()
+                                                    .fill(LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .leading, endPoint: .trailing))
+                                            } else {
+                                                Capsule().fill(.ultraThinMaterial)
+                                            }
+                                        }
                                         .foregroundColor(mediaFilter == f ? .white : .primary)
-                                        .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -255,7 +264,7 @@ struct VaultLibraryView: View {
                         groupedSectionsView
                     }
 
-                    Spacer().frame(height: 84)
+                    Spacer().frame(height: 150)
                 }
             }
 
@@ -534,13 +543,14 @@ struct VaultLibraryView: View {
             .padding(.vertical, 10)
             .background(.ultraThinMaterial)
             .clipShape(Capsule())
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
-            .padding(.bottom, 12)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .padding(.bottom, embedInNavigationStack ? 82 : 16)
         } else if !displayedItems.isEmpty {
             HStack(spacing: 4) {
                 ForEach(LibraryGranularity.allCases) { mode in
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                             granularity = mode
                         }
                     } label: {
@@ -548,8 +558,13 @@ struct VaultLibraryView: View {
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(granularity == mode ? Color.primary.opacity(0.15) : Color.clear)
-                            .clipShape(Capsule())
+                            .background {
+                                if granularity == mode {
+                                    Capsule()
+                                        .fill(LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .leading, endPoint: .trailing))
+                                }
+                            }
+                            .foregroundColor(granularity == mode ? .white : .primary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -557,8 +572,9 @@ struct VaultLibraryView: View {
             .padding(4)
             .background(.ultraThinMaterial)
             .clipShape(Capsule())
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-            .padding(.bottom, 12)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+            .padding(.bottom, embedInNavigationStack ? 82 : 16)
         }
     }
 
@@ -566,25 +582,31 @@ struct VaultLibraryView: View {
         VStack(spacing: 14) {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 52))
-                .foregroundColor(.secondary)
+                .foregroundStyle(LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .topLeading, endPoint: .bottomTrailing))
             Text("No Photos or Videos")
                 .font(.title3.weight(.semibold))
             Text("Tap + to import from iPhone Photos or capture directly with the Private Camera.")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 36)
 
             Button {
                 showPhotosPicker = true
             } label: {
                 Label("Import Media", systemImage: "plus")
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 11)
+                    .background(LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .leading, endPoint: .trailing))
+                    .clipShape(Capsule())
             }
-            .buttonStyle(.borderedProminent)
             .padding(.top, 4)
         }
+        .padding(28)
+        .liquidGlassCard(cornerRadius: 24)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 90)
     }
 
     // MARK: - Helpers

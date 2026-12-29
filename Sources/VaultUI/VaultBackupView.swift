@@ -80,7 +80,9 @@ struct VaultBackupView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ZStack {
+                LiquidBackground()
+                Form {
                 Section("Vault Storage") {
                     let stats = vault.storageStats
                     LabeledContent("Photos", value: "\(stats.photoCount) (\(formatBytes(stats.photoBytes)))")
@@ -271,6 +273,13 @@ struct VaultBackupView: View {
                             .font(.subheadline)
                     }
                 }
+
+                Section {
+                    Color.clear.frame(height: 64)
+                }
+                .listRowBackground(Color.clear)
+            }
+            .scrollContentBackground(.hidden)
             }
             .navigationTitle("Backup & Wi-Fi")
             .toolbar {

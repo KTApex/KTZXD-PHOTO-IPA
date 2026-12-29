@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PasscodeSheetView: View {
     @EnvironmentObject var vault: VaultStore
+    @ObservedObject private var theme = LiquidThemeManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var enteredPin: String = ""
@@ -14,14 +15,17 @@ struct PasscodeSheetView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                if showRecovery {
-                    recoveryView
-                } else {
-                    passcodeView
+            ZStack {
+                LiquidBackground()
+                VStack(spacing: 24) {
+                    if showRecovery {
+                        recoveryView
+                    } else {
+                        passcodeView
+                    }
                 }
+                .padding()
             }
-            .padding()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
@@ -59,8 +63,11 @@ struct PasscodeSheetView: View {
             HStack(spacing: 14) {
                 ForEach(0..<maxDigits, id: \.self) { idx in
                     Circle()
-                        .fill(idx < enteredPin.count ? Color.primary : Color.secondary.opacity(0.25))
+                        .fill(idx < enteredPin.count ? theme.accent.primary : Color.secondary.opacity(0.25))
                         .frame(width: 14, height: 14)
+                        .shadow(color: idx < enteredPin.count ? theme.accent.primary.opacity(0.55) : .clear, radius: 6)
+                        .scaleEffect(idx < enteredPin.count ? 1.15 : 1.0)
+                        .animation(.spring(response: 0.2, dampingFraction: 0.65), value: enteredPin.count)
                 }
             }
             .padding(.vertical, 8)
@@ -109,9 +116,18 @@ struct PasscodeSheetView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(enteredPin.count >= 4 ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .background(
+                        Group {
+                            if enteredPin.count >= 4 {
+                                LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .leading, endPoint: .trailing)
+                            } else {
+                                Color.secondary.opacity(0.25)
+                            }
+                        }
+                    )
                     .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(Capsule())
+                    .shadow(color: enteredPin.count >= 4 ? theme.accent.primary.opacity(0.35) : .clear, radius: 10, y: 4)
             }
             .disabled(enteredPin.count < 4 || vault.isLockedOut)
             .padding(.horizontal)
@@ -128,9 +144,21 @@ struct PasscodeSheetView: View {
         } label: {
             Text(digit)
                 .font(.title.weight(.medium))
-                .frame(width: 72, height: 72)
-                .background(Color(.secondarySystemBackground))
+                .frame(width: 74, height: 74)
+                .background(.ultraThinMaterial)
                 .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
     }

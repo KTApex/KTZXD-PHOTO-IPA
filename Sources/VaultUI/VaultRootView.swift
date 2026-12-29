@@ -2,41 +2,32 @@ import SwiftUI
 
 struct VaultRootView: View {
     @EnvironmentObject var vault: VaultStore
+    @ObservedObject private var theme = LiquidThemeManager.shared
     @State private var selectedTab: Int = 0
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            VaultLibraryView()
-                .tabItem {
-                    Label("Library", systemImage: "photo.fill.on.rectangle.fill")
-                }
-                .tag(0)
+        ZStack(alignment: .bottom) {
+            LiquidBackground()
 
-            VaultAlbumsView()
-                .tabItem {
-                    Label("Albums", systemImage: "rectangle.stack.fill")
+            Group {
+                switch selectedTab {
+                case 0:
+                    VaultLibraryView()
+                case 1:
+                    VaultAlbumsView()
+                case 2:
+                    VaultDocsView()
+                case 3:
+                    VaultBackupView()
+                default:
+                    VaultSettingsView()
                 }
-                .tag(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            VaultDocsView()
-                .tabItem {
-                    Label("Docs", systemImage: "doc.text.fill")
-                }
-                .tag(2)
-
-            VaultBackupView()
-                .tabItem {
-                    Label("Backup", systemImage: "archivebox.fill")
-                }
-                .tag(3)
-
-            VaultSettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
-                .tag(4)
+            LiquidFloatingTabBar(selectedTab: $selectedTab)
         }
-        .tint(.blue)
+        .tint(theme.accent.primary)
         .onChange(of: selectedTab) { _ in
             vault.recordInteraction()
         }

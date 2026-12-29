@@ -203,6 +203,7 @@ struct VaultVoiceMemosView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
         }
         .onDisappear {

@@ -100,6 +100,7 @@ struct VaultCalendarView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showAddSheet) {
             AddCalendarEventSheet(defaultDate: selectedDate) { granted in

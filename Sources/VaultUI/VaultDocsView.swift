@@ -4,6 +4,7 @@ import UIKit
 
 struct VaultDocsView: View {
     @EnvironmentObject var vault: VaultStore
+    @ObservedObject private var theme = LiquidThemeManager.shared
 
     @State private var segment: Int = 0
     @State private var showNewNoteSheet: Bool = false
@@ -21,7 +22,9 @@ struct VaultDocsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            ZStack {
+                LiquidBackground()
+                VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         toolPill("Notes (\(vault.manifest.notes.count))", index: 0, icon: "note.text")
@@ -62,6 +65,8 @@ struct VaultDocsView: View {
                     PrivateBrowserView()
                         .environmentObject(vault)
                 }
+                Spacer().frame(height: 74)
+            }
             }
             .navigationTitle("Vault+")
             .toolbar {
@@ -112,17 +117,28 @@ struct VaultDocsView: View {
 
     private func toolPill(_ title: String, index: Int, icon: String) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                 segment = index
             }
         } label: {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(segment == index ? Color.blue : Color(.secondarySystemBackground))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .background {
+                    if segment == index {
+                        Capsule()
+                            .fill(LinearGradient(colors: [theme.accent.primary, theme.accent.secondary], startPoint: .leading, endPoint: .trailing))
+                            .shadow(color: theme.accent.primary.opacity(0.35), radius: 6, y: 2)
+                    } else {
+                        Capsule().fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay(
+                    Capsule().strokeBorder(Color.white.opacity(segment == index ? 0.35 : 0.22), lineWidth: 0.8)
+                )
                 .foregroundColor(segment == index ? .white : .primary)
-                .clipShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -191,6 +207,7 @@ struct VaultDocsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -244,6 +261,7 @@ struct VaultDocsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
     }
 

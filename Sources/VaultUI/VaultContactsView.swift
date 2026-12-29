@@ -87,6 +87,7 @@ struct VaultContactsView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
         }
         .overlay(alignment: .bottomTrailing) {

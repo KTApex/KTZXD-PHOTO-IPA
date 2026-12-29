@@ -2,6 +2,7 @@ import SwiftUI
 
 struct VaultSettingsView: View {
     @EnvironmentObject var vault: VaultStore
+    @ObservedObject private var theme = LiquidThemeManager.shared
 
     @State private var newPin: String = ""
     @State private var decoyPinInput: String = ""
@@ -12,7 +13,42 @@ struct VaultSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ZStack {
+                LiquidBackground()
+                Form {
+                    Section {
+                        HStack(spacing: 14) {
+                            ForEach(LiquidAccent.allCases) { accent in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                                        theme.accent = accent
+                                    }
+                                } label: {
+                                    VStack(spacing: 5) {
+                                        Circle()
+                                            .fill(LinearGradient(colors: [accent.primary, accent.secondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            .frame(width: 34, height: 34)
+                                            .overlay(
+                                                Circle()
+                                                    .strokeBorder(Color.white, lineWidth: theme.accent == accent ? 2.5 : 0)
+                                            )
+                                            .shadow(color: accent.primary.opacity(theme.accent == accent ? 0.5 : 0.15), radius: 6)
+                                            .scaleEffect(theme.accent == accent ? 1.12 : 1.0)
+                                        Text(accent.rawValue)
+                                            .font(.caption2.weight(theme.accent == accent ? .bold : .regular))
+                                            .foregroundColor(.primary)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    } header: {
+                        Text("Liquid Glass Theme Accent")
+                    }
+
                 if !vault.isDecoySession {
                     Section {
                         Picker("Outer App Disguise", selection: Binding(
@@ -227,6 +263,13 @@ struct VaultSettingsView: View {
                         showWipeConfirm = true
                     }
                 }
+
+                Section {
+                    Color.clear.frame(height: 64)
+                }
+                .listRowBackground(Color.clear)
+            }
+            .scrollContentBackground(.hidden)
             }
             .navigationTitle("Settings")
             .sheet(item: $viewingIntruderAttempt) { attempt in
