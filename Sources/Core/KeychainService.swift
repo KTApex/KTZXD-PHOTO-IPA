@@ -8,6 +8,9 @@ struct KeychainService {
         case masterKey = "vault_master_key"
         case pinHash = "vault_pin_hash"
         case pinSalt = "vault_pin_salt"
+        case decoyMasterKey = "vault_decoy_master_key"
+        case decoyPinHash = "vault_decoy_pin_hash"
+        case decoyPinSalt = "vault_decoy_pin_salt"
         case recoveryHash = "vault_recovery_hash"
         case recoverySalt = "vault_recovery_salt"
         case secretSearchCode = "vault_secret_search_code"
@@ -54,7 +57,12 @@ struct KeychainService {
     }
 
     static func deleteAll() {
-        for key in [Key.masterKey, .pinHash, .pinSalt, .recoveryHash, .recoverySalt, .secretSearchCode] {
+        let allKeys: [Key] = [
+            .masterKey, .pinHash, .pinSalt,
+            .decoyMasterKey, .decoyPinHash, .decoyPinSalt,
+            .recoveryHash, .recoverySalt, .secretSearchCode
+        ]
+        for key in allKeys {
             delete(for: key)
         }
     }

@@ -130,7 +130,7 @@ struct VaultSlideshowView: View {
             shuffleEnabled = vault.manifest.settings.slideshowShuffle
             loopEnabled = vault.manifest.settings.slideshowLoop
             rebuildQueue()
-            loadCurrentImage()
+            loadCurrentImageAsync()
             startTimer()
         }
         .onDisappear {
@@ -143,7 +143,7 @@ struct VaultSlideshowView: View {
         .onChange(of: shuffleEnabled) { _ in
             rebuildQueue()
             currentIndex = 0
-            loadCurrentImage()
+            loadCurrentImageAsync()
         }
     }
 
@@ -160,12 +160,17 @@ struct VaultSlideshowView: View {
         queue = shuffleEnabled ? items.shuffled() : items
     }
 
-    private func loadCurrentImage() {
+    private func loadCurrentImageAsync() {
         guard queue.indices.contains(currentIndex) else { return }
+        let targetItem = queue[currentIndex]
         kenBurnsZoom = false
-        currentImage = vault.decryptedImage(for: queue[currentIndex])
-        if transitionStyle == .kenBurns {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+
+        Task {
+            let decoded = await vault.loadFullImageAsync(for: targetItem)
+            currentImage = decoded
+            vault.prefetchNeighbors(around: targetItem.id, in: queue)
+            if transitionStyle == .kenBurns {
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 kenBurnsZoom = true
             }
         }
@@ -189,10 +194,10 @@ struct VaultSlideshowView: View {
         guard !queue.isEmpty else { return }
         if currentIndex + 1 < queue.count {
             currentIndex += 1
-            loadCurrentImage()
+            loadCurrentImageAsync()
         } else if loopEnabled {
             currentIndex = 0
-            loadCurrentImage()
+            loadCurrentImageAsync()
         } else {
             isPlaying = false
             stopTimer()
@@ -202,6 +207,6 @@ struct VaultSlideshowView: View {
     private func stepBackward() {
         guard !queue.isEmpty else { return }
         currentIndex = (currentIndex - 1 + queue.count) % queue.count
-        loadCurrentImage()
+        loadCurrentImageAsync()
     }
 }

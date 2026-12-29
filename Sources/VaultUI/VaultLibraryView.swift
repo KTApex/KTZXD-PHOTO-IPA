@@ -11,6 +11,93 @@ enum LibraryGranularity: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum LibraryMediaFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case photos = "Photos"
+    case videos = "Videos"
+    case favorites = "Favorites"
+
+    var id: String { rawValue }
+}
+
+/// GeometryReader-free 120fps grid cell with async off-main-thread thumbnail decryption + cancellation.
+struct VaultGridCell: View {
+    @EnvironmentObject var vault: VaultStore
+    let item: VaultItem
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: () -> Void
+
+    @State private var thumb: UIImage? = nil
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(.secondarySystemBackground))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let img = thumb ?? vault.cachedThumbnail(for: item.id) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: item.mediaType == .video ? "video.fill" : "photo")
+                        .foregroundColor(.secondary.opacity(0.45))
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                if item.mediaType == .video {
+                    HStack(spacing: 3) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9))
+                        if let dur = item.duration {
+                            Text(formatDuration(dur))
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                        }
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.55))
+                    .clipShape(Capsule())
+                    .padding(4)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if item.isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.caption2)
+                        .foregroundColor(.white)
+                        .shadow(radius: 2)
+                        .padding(5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundColor(isSelected ? .blue : .white)
+                        .background(Circle().fill(isSelected ? Color.white : Color.black.opacity(0.3)))
+                        .padding(6)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .task(id: item.id) {
+                if let cached = vault.cachedThumbnail(for: item.id) {
+                    thumb = cached
+                } else {
+                    thumb = await vault.loadThumbnailAsync(for: item)
+                }
+            }
+    }
+
+    private func formatDuration(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 struct VaultLibraryView: View {
     @EnvironmentObject var vault: VaultStore
 
@@ -20,6 +107,10 @@ struct VaultLibraryView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var granularity: LibraryGranularity = .all
+    @State private var mediaFilter: LibraryMediaFilter = .all
+    @State private var sortOrder: VaultSortOrder = .newest
+    @State private var searchQuery: String = ""
+
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<UUID> = []
     @State private var pickerItems: [PhotosPickerItem] = []
@@ -33,7 +124,30 @@ struct VaultLibraryView: View {
     @State private var bannerMessage: String? = nil
 
     private var displayedItems: [VaultItem] {
-        filterItems ?? vault.activeItems
+        var list = filterItems ?? vault.activeItems
+
+        switch mediaFilter {
+        case .all: break
+        case .photos: list = list.filter { $0.mediaType == .photo }
+        case .videos: list = list.filter { $0.mediaType == .video }
+        case .favorites: list = list.filter { $0.isFavorite }
+        }
+
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            list = list.filter {
+                $0.originalFilename.localizedCaseInsensitiveContains(q)
+                    || $0.createdAt.formatted(date: .abbreviated, time: .omitted).localizedCaseInsensitiveContains(q)
+            }
+        }
+
+        switch sortOrder {
+        case .newest: list.sort { $0.createdAt > $1.createdAt }
+        case .oldest: list.sort { $0.createdAt < $1.createdAt }
+        case .largest: list.sort { $0.byteSize > $1.byteSize }
+        }
+
+        return list
     }
 
     private var columns: [GridItem] {
@@ -61,99 +175,157 @@ struct VaultLibraryView: View {
 
     private var mainContent: some View {
         ZStack(alignment: .bottom) {
-                if displayedItems.isEmpty {
-                    emptyStateView
-                } else {
-                    ScrollView {
-                        if let banner = bannerMessage {
-                            Text(banner)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Color.blue.opacity(0.14))
-                                .clipShape(Capsule())
-                                .padding(.top, 8)
+            if displayedItems.isEmpty && searchQuery.isEmpty && mediaFilter == .all {
+                emptyStateView
+            } else {
+                ScrollView {
+                    if let progress = vault.importProgressText {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(progress)
+                                .font(.caption.weight(.semibold))
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Capsule())
+                        .padding(.top, 8)
+                    } else if let banner = bannerMessage {
+                        Text(banner)
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.blue.opacity(0.14))
+                            .clipShape(Capsule())
+                            .padding(.top, 8)
+                    }
 
-                        if granularity == .all {
-                            LazyVGrid(columns: columns, spacing: 2) {
-                                ForEach(displayedItems) { item in
-                                    gridCell(for: item)
+                    // Filter Pills
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(LibraryMediaFilter.allCases) { f in
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        mediaFilter = f
+                                    }
+                                } label: {
+                                    Text(f.rawValue)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(mediaFilter == f ? Color.blue : Color(.secondarySystemBackground))
+                                        .foregroundColor(mediaFilter == f ? .white : .primary)
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
                             }
-                        } else {
-                            groupedSectionsView
                         }
-                        Spacer().frame(height: 84)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                    }
+
+                    if displayedItems.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.title)
+                                .foregroundColor(.secondary)
+                            Text("No Matching Items")
+                                .font(.headline)
+                        }
+                        .padding(.top, 60)
+                    } else if granularity == .all {
+                        LazyVGrid(columns: columns, spacing: 2) {
+                            ForEach(displayedItems) { item in
+                                VaultGridCell(
+                                    item: item,
+                                    isSelecting: isSelecting,
+                                    isSelected: selectedIds.contains(item.id),
+                                    onTap: { handleCellTap(item) }
+                                )
+                            }
+                        }
+                    } else {
+                        groupedSectionsView
+                    }
+
+                    Spacer().frame(height: 84)
+                }
+            }
+
+            bottomFloatingControls
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search filename or date")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !displayedItems.isEmpty {
+                    Button(isSelecting ? "Done" : "Select") {
+                        withAnimation {
+                            isSelecting.toggle()
+                            if !isSelecting { selectedIds.removeAll() }
+                        }
                     }
                 }
 
-                bottomFloatingControls
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !displayedItems.isEmpty {
-                        Button(isSelecting ? "Done" : "Select") {
-                            withAnimation {
-                                isSelecting.toggle()
-                                if !isSelecting { selectedIds.removeAll() }
+                if !isSelecting {
+                    Menu {
+                        Picker("Sort Order", selection: $sortOrder) {
+                            ForEach(VaultSortOrder.allCases) { order in
+                                Text(order.rawValue).tag(order)
                             }
                         }
-                    }
-
-                    if !isSelecting {
-                        Menu {
-                            Button {
-                                showPhotosPicker = true
-                            } label: {
-                                Label("Import from Photos", systemImage: "photo.on.rectangle.angled")
-                            }
-                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                Button {
-                                    showPrivateCamera = true
-                                } label: {
-                                    Label("Private Camera", systemImage: "camera")
-                                }
-                            }
-                            if !displayedItems.isEmpty {
-                                Divider()
-                                Button {
-                                    startSlideshow(with: displayedItems)
-                                } label: {
-                                    Label("Play Slideshow", systemImage: "play.rectangle")
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "plus.circle.fill")
-                        }
-
+                        Divider()
                         Button {
-                            vault.lock()
+                            showPhotosPicker = true
                         } label: {
-                            Image(systemName: "lock.fill")
+                            Label("Import from Photos", systemImage: "photo.on.rectangle.angled")
                         }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button {
+                                showPrivateCamera = true
+                            } label: {
+                                Label("Private Camera", systemImage: "camera")
+                            }
+                        }
+                        if !displayedItems.isEmpty {
+                            Divider()
+                            Button {
+                                startSlideshow(with: displayedItems)
+                            } label: {
+                                Label("Play Slideshow", systemImage: "play.rectangle")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                    }
+
+                    Button {
+                        vault.lock()
+                    } label: {
+                        Image(systemName: "lock.fill")
                     }
                 }
             }
-            .photosPicker(
-                isPresented: $showPhotosPicker,
-                selection: $pickerItems,
-                maxSelectionCount: 50,
-                matching: .any(of: [.images, .videos]),
-                photoLibrary: .shared()
-            )
-            .onChange(of: pickerItems) { newItems in
-                guard !newItems.isEmpty else { return }
-                Task {
-                    await handleImport(items: newItems)
-                }
+        }
+        .photosPicker(
+            isPresented: $showPhotosPicker,
+            selection: $pickerItems,
+            maxSelectionCount: 50,
+            matching: .any(of: [.images, .videos]),
+            photoLibrary: .shared()
+        )
+        .onChange(of: pickerItems) { newItems in
+            guard !newItems.isEmpty else { return }
+            Task {
+                await handleImport(items: newItems)
             }
-            .fullScreenCover(isPresented: $showPrivateCamera) {
-                PrivateCameraView { image in
-                    if let data = image.jpegData(compressionQuality: 0.92) {
-                        _ = try? vault.importImageData(
+        }
+        .fullScreenCover(isPresented: $showPrivateCamera) {
+            PrivateCameraView { image in
+                Task {
+                    if let data = image.jpegData(compressionQuality: 0.90) {
+                        _ = try? await vault.importImageDataAsync(
                             data,
                             filename: "CAM_\(Int(Date().timeIntervalSince1970)).jpg",
                             albumId: targetAlbumId
@@ -161,49 +333,62 @@ struct VaultLibraryView: View {
                     }
                 }
             }
-            .fullScreenCover(item: $viewerSelection) { item in
-                VaultMediaViewerView(
-                    items: displayedItems,
-                    initialItem: item,
-                    onStartSlideshow: {
-                        viewerSelection = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            startSlideshow(with: displayedItems)
-                        }
-                    }
-                )
-                .environmentObject(vault)
-            }
-            .fullScreenCover(isPresented: Binding(
-                get: { slideshowItems != nil },
-                set: { if !$0 { slideshowItems = nil } }
-            )) {
-                if let items = slideshowItems {
-                    VaultSlideshowView(items: items)
-                        .environmentObject(vault)
-                }
-            }
-            .sheet(isPresented: $showAlbumPickerSheet) {
-                AddToAlbumSheet(itemIds: selectedIds) {
-                    isSelecting = false
-                    selectedIds.removeAll()
-                }
-                .environmentObject(vault)
-            }
-            .alert("Delete Originals from Photos?", isPresented: $showDeleteOriginalsAlert) {
-                Button("Keep Originals", role: .cancel) {
-                    pendingDeleteOriginals.removeAll()
-                }
-                Button("Delete Originals", role: .destructive) {
-                    let ids = pendingDeleteOriginals
-                    pendingDeleteOriginals.removeAll()
-                    Task {
-                        await vault.deleteOriginalsFromSystemPhotos(localIdentifiers: ids)
+        }
+        .fullScreenCover(item: $viewerSelection) { item in
+            VaultMediaViewerView(
+                items: displayedItems,
+                initialItem: item,
+                onStartSlideshow: {
+                    viewerSelection = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        startSlideshow(with: displayedItems)
                     }
                 }
-            } message: {
-                Text("Items have been encrypted inside your private library. Remove the original copies from iPhone Photos?")
+            )
+            .environmentObject(vault)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { slideshowItems != nil },
+            set: { if !$0 { slideshowItems = nil } }
+        )) {
+            if let items = slideshowItems {
+                VaultSlideshowView(items: items)
+                    .environmentObject(vault)
             }
+        }
+        .sheet(isPresented: $showAlbumPickerSheet) {
+            AddToAlbumSheet(itemIds: selectedIds) {
+                isSelecting = false
+                selectedIds.removeAll()
+            }
+            .environmentObject(vault)
+        }
+        .alert("Delete Originals from Photos?", isPresented: $showDeleteOriginalsAlert) {
+            Button("Keep Originals", role: .cancel) {
+                pendingDeleteOriginals.removeAll()
+            }
+            Button("Delete Originals", role: .destructive) {
+                let ids = pendingDeleteOriginals
+                pendingDeleteOriginals.removeAll()
+                Task {
+                    await vault.deleteOriginalsFromSystemPhotos(localIdentifiers: ids)
+                }
+            }
+        } message: {
+            Text("Items have been encrypted inside your private library. Remove the original copies from iPhone Photos?")
+        }
+    }
+
+    private func handleCellTap(_ item: VaultItem) {
+        if isSelecting {
+            if selectedIds.contains(item.id) {
+                selectedIds.remove(item.id)
+            } else {
+                selectedIds.insert(item.id)
+            }
+        } else {
+            viewerSelection = item
+        }
     }
 
     // MARK: - Grouped Timeline View
@@ -218,13 +403,18 @@ struct VaultLibraryView: View {
                         .padding(.horizontal, 12)
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(group.items) { item in
-                            gridCell(for: item)
+                            VaultGridCell(
+                                item: item,
+                                isSelecting: isSelecting,
+                                isSelected: selectedIds.contains(item.id),
+                                onTap: { handleCellTap(item) }
+                            )
                         }
                     }
                 }
             }
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 
     private func groupItems(_ items: [VaultItem], by mode: LibraryGranularity) -> [(title: String, items: [VaultItem])] {
@@ -246,78 +436,7 @@ struct VaultLibraryView: View {
         return order.map { ($0, dict[$0] ?? []) }
     }
 
-    // MARK: - Grid Cell
-
-    private func gridCell(for item: VaultItem) -> some View {
-        let isSelected = selectedIds.contains(item.id)
-        return GeometryReader { geo in
-            ZStack(alignment: .bottomTrailing) {
-                if let thumb = vault.thumbnail(for: item) {
-                    Image(uiImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.width)
-                        .clipped()
-                } else {
-                    Color(.secondarySystemBackground)
-                        .overlay(
-                            Image(systemName: item.mediaType == .video ? "video.fill" : "photo")
-                                .foregroundColor(.secondary)
-                        )
-                }
-
-                if item.mediaType == .video {
-                    HStack(spacing: 3) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 9))
-                        if let dur = item.duration {
-                            Text(formatDuration(dur))
-                                .font(.caption2.monospacedDigit().weight(.semibold))
-                        }
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.55))
-                    .clipShape(Capsule())
-                    .padding(4)
-                }
-
-                if item.isFavorite {
-                    Image(systemName: "heart.fill")
-                        .font(.caption2)
-                        .foregroundColor(.white)
-                        .shadow(radius: 2)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .padding(5)
-                }
-
-                if isSelecting {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundColor(isSelected ? .blue : .white)
-                        .background(Circle().fill(isSelected ? Color.white : Color.black.opacity(0.3)))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(6)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if isSelecting {
-                    if isSelected {
-                        selectedIds.remove(item.id)
-                    } else {
-                        selectedIds.insert(item.id)
-                    }
-                } else {
-                    viewerSelection = item
-                }
-            }
-        }
-        .aspectRatio(1, contentMode: .fit)
-    }
-
-    // MARK: - Bottom Bar (iPhone Photos Granularity Pill / Batch Actions)
+    // MARK: - Bottom Bar
 
     @ViewBuilder
     private var bottomFloatingControls: some View {
@@ -444,14 +563,16 @@ struct VaultLibraryView: View {
         var imported = 0
         var skipped = 0
         var assetIds: [String] = []
+        let total = items.count
 
-        for item in items {
+        for (index, item) in items.enumerated() {
+            vault.importProgressText = "Encrypting \(index + 1) of \(total)…"
             if let identifier = item.itemIdentifier {
                 assetIds.append(identifier)
             }
             if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    if (try? vault.importVideoData(data, filename: "VID_\(Int(Date().timeIntervalSince1970)).mov", albumId: targetAlbumId)) == true {
+                    if (try? await vault.importVideoDataAsync(data, filename: "VID_\(Int(Date().timeIntervalSince1970))_\(index).mov", albumId: targetAlbumId)) == true {
                         imported += 1
                     } else {
                         skipped += 1
@@ -459,7 +580,7 @@ struct VaultLibraryView: View {
                 }
             } else {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    if (try? vault.importImageData(data, filename: "IMG_\(Int(Date().timeIntervalSince1970)).jpg", albumId: targetAlbumId)) == true {
+                    if (try? await vault.importImageDataAsync(data, filename: "IMG_\(Int(Date().timeIntervalSince1970))_\(index).jpg", albumId: targetAlbumId)) == true {
                         imported += 1
                     } else {
                         skipped += 1
@@ -468,6 +589,7 @@ struct VaultLibraryView: View {
             }
         }
 
+        vault.importProgressText = nil
         pickerItems.removeAll()
         bannerMessage = skipped > 0
             ? "Imported \(imported), skipped \(skipped) duplicate(s)"
@@ -478,14 +600,9 @@ struct VaultLibraryView: View {
             showDeleteOriginalsAlert = true
         }
     }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
-// MARK: - Private Camera (Never touches System Photos)
+// MARK: - Private Camera
 
 struct PrivateCameraView: UIViewControllerRepresentable {
     let onCapture: (UIImage) -> Void

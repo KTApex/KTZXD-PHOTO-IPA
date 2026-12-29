@@ -48,10 +48,19 @@ enum SlideshowTransition: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum VaultSortOrder: String, Codable, CaseIterable, Identifiable {
+    case newest = "Newest First"
+    case oldest = "Oldest First"
+    case largest = "Largest First"
+
+    var id: String { rawValue }
+}
+
 struct VaultSettings: Codable, Equatable {
     var faceIDEnabled: Bool = true
     var autoLockOnBackground: Bool = true
     var shakeToLock: Bool = true
+    var flipFaceDownToLock: Bool = true
     var stripExifOnImport: Bool = true
     var lockoutEnabled: Bool = true
     var selfDestructEnabled: Bool = false
@@ -60,6 +69,24 @@ struct VaultSettings: Codable, Equatable {
     var slideshowTransition: SlideshowTransition = .kenBurns
     var slideshowShuffle: Bool = false
     var slideshowLoop: Bool = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        faceIDEnabled = try c.decodeIfPresent(Bool.self, forKey: .faceIDEnabled) ?? true
+        autoLockOnBackground = try c.decodeIfPresent(Bool.self, forKey: .autoLockOnBackground) ?? true
+        shakeToLock = try c.decodeIfPresent(Bool.self, forKey: .shakeToLock) ?? true
+        flipFaceDownToLock = try c.decodeIfPresent(Bool.self, forKey: .flipFaceDownToLock) ?? true
+        stripExifOnImport = try c.decodeIfPresent(Bool.self, forKey: .stripExifOnImport) ?? true
+        lockoutEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockoutEnabled) ?? true
+        selfDestructEnabled = try c.decodeIfPresent(Bool.self, forKey: .selfDestructEnabled) ?? false
+        selfDestructLimit = try c.decodeIfPresent(Int.self, forKey: .selfDestructLimit) ?? 10
+        slideshowInterval = try c.decodeIfPresent(Double.self, forKey: .slideshowInterval) ?? 4.0
+        slideshowTransition = try c.decodeIfPresent(SlideshowTransition.self, forKey: .slideshowTransition) ?? .kenBurns
+        slideshowShuffle = try c.decodeIfPresent(Bool.self, forKey: .slideshowShuffle) ?? false
+        slideshowLoop = try c.decodeIfPresent(Bool.self, forKey: .slideshowLoop) ?? true
+    }
 }
 
 struct VaultManifest: Codable {

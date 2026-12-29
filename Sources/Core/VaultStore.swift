@@ -9,34 +9,56 @@ import Photos
 @MainActor
 final class VaultStore: ObservableObject {
     @Published var isUnlocked: Bool = false
+    @Published var isDecoySession: Bool = false
     @Published var isConfigured: Bool = false
     @Published var manifest: VaultManifest = VaultManifest()
     @Published var failedAttempts: Int = 0
     @Published var lockoutUntil: Date? = nil
-    @Published var isBusy: Bool = false
-    @Published var statusMessage: String? = nil
+    @Published var importProgressText: String? = nil
 
-    private var masterKey: SymmetricKey?
-    private var thumbnailCache: [UUID: UIImage] = [:]
+    private var activeKey: SymmetricKey?
+    private let thumbCache = NSCache<NSString, UIImage>()
+    private let fullImageCache = NSCache<NSString, UIImage>()
 
     private let fileManager = FileManager.default
 
-    private var vaultDirectory: URL {
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("PocketBooksVault", isDirectory: true)
+    private var baseSupportURL: URL {
+        fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
 
-    private var blobsDirectory: URL { vaultDirectory.appendingPathComponent("blobs", isDirectory: true) }
-    private var thumbsDirectory: URL { vaultDirectory.appendingPathComponent("thumbs", isDirectory: true) }
-    private var manifestURL: URL { vaultDirectory.appendingPathComponent("manifest.enc") }
+    private var realVaultDirectory: URL {
+        baseSupportURL.appendingPathComponent("PocketBooksVault", isDirectory: true)
+    }
+
+    private var decoyVaultDirectory: URL {
+        baseSupportURL.appendingPathComponent("PocketBooksDecoyVault", isDirectory: true)
+    }
+
+    private var activeDirectory: URL {
+        isDecoySession ? decoyVaultDirectory : realVaultDirectory
+    }
+
+    private var blobsDirectory: URL { activeDirectory.appendingPathComponent("blobs", isDirectory: true) }
+    private var thumbsDirectory: URL { activeDirectory.appendingPathComponent("thumbs", isDirectory: true) }
+    private var manifestURL: URL { activeDirectory.appendingPathComponent("manifest.enc") }
 
     init() {
-        ensureDirectories()
+        thumbCache.countLimit = 400
+        thumbCache.totalCostLimit = 60 * 1024 * 1024 // 60 MB
+        fullImageCache.countLimit = 8
+        fullImageCache.totalCostLimit = 90 * 1024 * 1024 // 90 MB
+
+        ensureDirectories(for: realVaultDirectory)
+        ensureDirectories(for: decoyVaultDirectory)
         isConfigured = KeychainService.load(for: .pinHash) != nil && KeychainService.load(for: .masterKey) != nil
     }
 
-    private func ensureDirectories() {
-        let dirs = [vaultDirectory, blobsDirectory, thumbsDirectory]
+    private func ensureDirectories(for root: URL) {
+        let dirs = [
+            root,
+            root.appendingPathComponent("blobs", isDirectory: true),
+            root.appendingPathComponent("thumbs", isDirectory: true)
+        ]
         for dir in dirs {
             if !fileManager.fileExists(atPath: dir.path) {
                 try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -48,7 +70,28 @@ final class VaultStore: ObservableObject {
         }
     }
 
-    // MARK: - Auth & Setup
+    // MARK: - Auth, Decoy Mode & Setup
+
+    var hasDecoyPin: Bool {
+        KeychainService.load(for: .decoyPinHash) != nil
+    }
+
+    var isBiometricsAllowed: Bool {
+        // Respect Face ID toggle stored in real manifest when possible
+        if let keyData = KeychainService.load(for: .masterKey) {
+            let key = SymmetricKey(data: keyData)
+            let url = realVaultDirectory.appendingPathComponent("manifest.enc")
+            if let enc = try? Data(contentsOf: url),
+               let plain = try? CryptoService.decrypt(enc, using: key) {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                if let m = try? decoder.decode(VaultManifest.self, from: plain) {
+                    return m.settings.faceIDEnabled
+                }
+            }
+        }
+        return true
+    }
 
     var secretSearchCode: String {
         if let data = KeychainService.load(for: .secretSearchCode),
@@ -77,7 +120,10 @@ final class VaultStore: ObservableObject {
         let pinHash = try CryptoService.hashSecret(pin, salt: pinSalt)
 
         let recSalt = CryptoService.randomBytes(count: 32)
-        let recHash = try CryptoService.hashSecret(recoveryPhrase.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), salt: recSalt)
+        let recHash = try CryptoService.hashSecret(
+            recoveryPhrase.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+            salt: recSalt
+        )
 
         KeychainService.save(keyData, for: .masterKey)
         KeychainService.save(pinHash, for: .pinHash)
@@ -86,7 +132,8 @@ final class VaultStore: ObservableObject {
         KeychainService.save(recSalt, for: .recoverySalt)
         KeychainService.save(Data(secretCode.utf8), for: .secretSearchCode)
 
-        self.masterKey = newMasterKey
+        self.isDecoySession = false
+        self.activeKey = newMasterKey
         self.manifest = VaultManifest()
         try saveManifest()
 
@@ -96,18 +143,53 @@ final class VaultStore: ObservableObject {
         self.lockoutUntil = nil
     }
 
+    func configureDecoyPin(_ decoyPin: String) throws {
+        // Prevent decoy PIN from matching real PIN
+        if let realHash = KeychainService.load(for: .pinHash),
+           let realSalt = KeychainService.load(for: .pinSalt),
+           let testHash = try? CryptoService.hashSecret(decoyPin, salt: realSalt),
+           testHash == realHash {
+            throw NSError(domain: "PocketBooks", code: 1, userInfo: [NSLocalizedDescriptionKey: "Decoy PIN must be different from your Real PIN."])
+        }
+
+        if KeychainService.load(for: .decoyMasterKey) == nil {
+            let decoyKey = CryptoService.generateMasterKey()
+            KeychainService.save(decoyKey.withUnsafeBytes { Data($0) }, for: .decoyMasterKey)
+        }
+        let salt = CryptoService.randomBytes(count: 32)
+        let hash = try CryptoService.hashSecret(decoyPin, salt: salt)
+        KeychainService.save(hash, for: .decoyPinHash)
+        KeychainService.save(salt, for: .decoyPinSalt)
+        objectWillChange.send()
+    }
+
+    func removeDecoyPin() {
+        KeychainService.delete(for: .decoyPinHash)
+        KeychainService.delete(for: .decoyPinSalt)
+        objectWillChange.send()
+    }
+
     func verifyPinAndUnlock(_ pin: String) -> Bool {
         if isLockedOut { return false }
 
-        guard let storedHash = KeychainService.load(for: .pinHash),
-              let salt = KeychainService.load(for: .pinSalt),
-              let computed = try? CryptoService.hashSecret(pin, salt: salt),
-              computed == storedHash else {
-            registerFailedAttempt(enteredCode: pin)
-            return false
+        // 1. Check Real PIN
+        if let storedHash = KeychainService.load(for: .pinHash),
+           let salt = KeychainService.load(for: .pinSalt),
+           let computed = try? CryptoService.hashSecret(pin, salt: salt),
+           computed == storedHash {
+            return completeUnlock(decoy: false)
         }
 
-        return completeUnlock()
+        // 2. Check Decoy PIN (opens isolated decoy photo vault!)
+        if let decoyHash = KeychainService.load(for: .decoyPinHash),
+           let decoySalt = KeychainService.load(for: .decoyPinSalt),
+           let computed = try? CryptoService.hashSecret(pin, salt: decoySalt),
+           computed == decoyHash {
+            return completeUnlock(decoy: true)
+        }
+
+        registerFailedAttempt(enteredCode: pin)
+        return false
     }
 
     func verifySearchCodeAndUnlock(_ query: String) -> Bool {
@@ -116,11 +198,11 @@ final class VaultStore: ObservableObject {
             return false
         }
         if isLockedOut { return false }
-        return completeUnlock()
+        return completeUnlock(decoy: false)
     }
 
     func unlockWithBiometrics() async -> Bool {
-        guard isConfigured, !isLockedOut else { return false }
+        guard isConfigured, !isLockedOut, isBiometricsAllowed else { return false }
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
@@ -132,7 +214,7 @@ final class VaultStore: ObservableObject {
                 localizedReason: "Unlock Private Library"
             )
             if success {
-                return completeUnlock()
+                return completeUnlock(decoy: false)
             }
         } catch {
             return false
@@ -156,13 +238,17 @@ final class VaultStore: ObservableObject {
         KeychainService.save(newSalt, for: .pinSalt)
         failedAttempts = 0
         lockoutUntil = nil
-        return completeUnlock()
+        return completeUnlock(decoy: false)
     }
 
-    private func completeUnlock() -> Bool {
-        guard let keyData = KeychainService.load(for: .masterKey) else { return false }
-        let key = SymmetricKey(data: keyData)
-        self.masterKey = key
+    private func completeUnlock(decoy: Bool) -> Bool {
+        let keyType: KeychainService.Key = decoy ? .decoyMasterKey : .masterKey
+        guard let keyData = KeychainService.load(for: keyType) else { return false }
+        self.isDecoySession = decoy
+        self.activeKey = SymmetricKey(data: keyData)
+        ensureDirectories(for: activeDirectory)
+        thumbCache.removeAllObjects()
+        fullImageCache.removeAllObjects()
         loadManifest()
         purgeExpiredTrash()
         self.failedAttempts = 0
@@ -173,12 +259,15 @@ final class VaultStore: ObservableObject {
 
     func lock() {
         isUnlocked = false
-        masterKey = nil
-        thumbnailCache.removeAll()
+        isDecoySession = false
+        activeKey = nil
+        thumbCache.removeAllObjects()
+        fullImageCache.removeAllObjects()
         manifest = VaultManifest()
     }
 
     func updatePin(to newPin: String) throws {
+        guard !isDecoySession else { return }
         let salt = CryptoService.randomBytes(count: 32)
         let hash = try CryptoService.hashSecret(newPin, salt: salt)
         KeychainService.save(hash, for: .pinHash)
@@ -186,6 +275,7 @@ final class VaultStore: ObservableObject {
     }
 
     func updateSecretSearchCode(to code: String) {
+        guard !isDecoySession else { return }
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         KeychainService.save(Data(cleaned.utf8), for: .secretSearchCode)
@@ -194,11 +284,10 @@ final class VaultStore: ObservableObject {
 
     private func registerFailedAttempt(enteredCode: String) {
         failedAttempts += 1
-
-        // Record attempt if we can load manifest with stored key
         if let keyData = KeychainService.load(for: .masterKey) {
             let key = SymmetricKey(data: keyData)
-            if let enc = try? Data(contentsOf: manifestURL),
+            let url = realVaultDirectory.appendingPathComponent("manifest.enc")
+            if let enc = try? Data(contentsOf: url),
                let plain = try? CryptoService.decrypt(enc, using: key) {
                 let decoder = JSONDecoder()
                 decoder.dateDecodingStrategy = .iso8601
@@ -226,7 +315,7 @@ final class VaultStore: ObservableObject {
                     encoder.dateEncodingStrategy = .iso8601
                     if let updatedPlain = try? encoder.encode(loaded),
                        let updatedEnc = try? CryptoService.encrypt(updatedPlain, using: key) {
-                        try? updatedEnc.write(to: manifestURL, options: .atomic)
+                        try? updatedEnc.write(to: url, options: .atomic)
                     }
                 }
             }
@@ -234,10 +323,18 @@ final class VaultStore: ObservableObject {
     }
 
     func wipeVaultCompletely() {
+        let wasDecoy = isDecoySession
         lock()
-        try? fileManager.removeItem(at: vaultDirectory)
+        if wasDecoy {
+            try? fileManager.removeItem(at: decoyVaultDirectory)
+            ensureDirectories(for: decoyVaultDirectory)
+            return
+        }
+        try? fileManager.removeItem(at: realVaultDirectory)
+        try? fileManager.removeItem(at: decoyVaultDirectory)
         KeychainService.deleteAll()
-        ensureDirectories()
+        ensureDirectories(for: realVaultDirectory)
+        ensureDirectories(for: decoyVaultDirectory)
         isConfigured = false
         failedAttempts = 0
         lockoutUntil = nil
@@ -246,7 +343,7 @@ final class VaultStore: ObservableObject {
     // MARK: - Manifest Persistence
 
     private func loadManifest() {
-        guard let key = masterKey else { return }
+        guard let key = activeKey else { return }
         guard fileManager.fileExists(atPath: manifestURL.path),
               let enc = try? Data(contentsOf: manifestURL),
               let plain = try? CryptoService.decrypt(enc, using: key) else {
@@ -263,7 +360,7 @@ final class VaultStore: ObservableObject {
     }
 
     func saveManifest() throws {
-        guard let key = masterKey else { return }
+        guard let key = activeKey else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let plain = try encoder.encode(manifest)
@@ -307,152 +404,246 @@ final class VaultStore: ObservableObject {
         )
     }
 
-    // MARK: - Import Media
+    // MARK: - Async Off-Main-Thread Import (Zero UI Freeze)
 
     @discardableResult
-    func importImageData(_ rawData: Data, filename: String = "IMG.jpg", createdAt: Date = Date(), albumId: UUID? = nil) throws -> Bool {
-        guard let key = masterKey else { return false }
+    func importImageDataAsync(
+        _ rawData: Data,
+        filename: String = "IMG.jpg",
+        createdAt: Date = Date(),
+        albumId: UUID? = nil
+    ) async throws -> Bool {
+        guard let key = activeKey else { return false }
+        let stripExif = manifest.settings.stripExifOnImport
+        let existingHashes = Set(manifest.items.filter { !$0.isDeleted }.map { $0.sha256 })
+        let blobsDir = blobsDirectory
+        let thumbsDir = thumbsDirectory
 
-        let processedData: Data
-        let width: Int
-        let height: Int
-        let thumbData: Data
+        let prepared: (VaultItem, UIImage?)? = try await Task.detached(priority: .userInitiated) {
+            let processedData: Data
+            let width: Int
+            let height: Int
+            let thumbData: Data
+            var decodedThumb: UIImage? = nil
 
-        if let uiImage = UIImage(data: rawData) {
-            let normalized = uiImage.normalizedOrientation()
-            width = Int(normalized.size.width * normalized.scale)
-            height = Int(normalized.size.height * normalized.scale)
+            if let uiImage = UIImage(data: rawData) {
+                let normalized = uiImage.normalizedOrientation()
+                width = Int(normalized.size.width * normalized.scale)
+                height = Int(normalized.size.height * normalized.scale)
 
-            if manifest.settings.stripExifOnImport,
-               let stripped = normalized.jpegData(compressionQuality: 0.92) {
-                processedData = stripped
+                if stripExif, let stripped = normalized.jpegData(compressionQuality: 0.90) {
+                    processedData = stripped
+                } else {
+                    processedData = rawData
+                }
+                thumbData = normalized.thumbnailData(maxPixel: 300) ?? processedData
+                if let tImg = UIImage(data: thumbData) {
+                    decodedThumb = tImg.preparingForDisplay() ?? tImg
+                }
             } else {
                 processedData = rawData
+                width = 0
+                height = 0
+                thumbData = rawData
             }
-            thumbData = normalized.thumbnailData(maxPixel: 320) ?? processedData
-        } else {
-            processedData = rawData
-            width = 0
-            height = 0
-            thumbData = rawData
+
+            let hash = CryptoService.sha256Hex(of: processedData)
+            if existingHashes.contains(hash) {
+                return nil
+            }
+
+            let id = UUID()
+            let encBlob = try CryptoService.encrypt(processedData, using: key)
+            let encThumb = try CryptoService.encrypt(thumbData, using: key)
+
+            try encBlob.write(to: blobsDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+            try encThumb.write(to: thumbsDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+
+            let item = VaultItem(
+                id: id,
+                mediaType: .photo,
+                createdAt: createdAt,
+                importedAt: Date(),
+                originalFilename: filename,
+                sha256: hash,
+                byteSize: Int64(processedData.count),
+                albumIds: albumId.map { [$0] } ?? [],
+                isFavorite: false,
+                isDeleted: false,
+                deletedAt: nil,
+                width: width,
+                height: height,
+                duration: nil
+            )
+            return (item, decodedThumb)
+        }.value
+
+        guard let (item, decodedThumb) = prepared else { return false }
+        if let t = decodedThumb {
+            let cost = Int(t.size.width * t.size.height * 4)
+            thumbCache.setObject(t, forKey: item.id.uuidString as NSString, cost: cost)
         }
-
-        let hash = CryptoService.sha256Hex(of: processedData)
-        if manifest.items.contains(where: { $0.sha256 == hash && !$0.isDeleted }) {
-            return false // Duplicate skipped
-        }
-
-        let id = UUID()
-        let encBlob = try CryptoService.encrypt(processedData, using: key)
-        let encThumb = try CryptoService.encrypt(thumbData, using: key)
-
-        try encBlob.write(to: blobsDirectory.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
-        try encThumb.write(to: thumbsDirectory.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
-
-        let item = VaultItem(
-            id: id,
-            mediaType: .photo,
-            createdAt: createdAt,
-            importedAt: Date(),
-            originalFilename: filename,
-            sha256: hash,
-            byteSize: Int64(processedData.count),
-            albumIds: albumId.map { [$0] } ?? [],
-            isFavorite: false,
-            isDeleted: false,
-            deletedAt: nil,
-            width: width,
-            height: height,
-            duration: nil
-        )
-
         manifest.items.append(item)
         try saveManifest()
         return true
     }
 
     @discardableResult
-    func importVideoData(_ rawData: Data, filename: String = "VID.mov", createdAt: Date = Date(), albumId: UUID? = nil) throws -> Bool {
-        guard let key = masterKey else { return false }
+    func importVideoDataAsync(
+        _ rawData: Data,
+        filename: String = "VID.mov",
+        createdAt: Date = Date(),
+        albumId: UUID? = nil
+    ) async throws -> Bool {
+        guard let key = activeKey else { return false }
+        let existingHashes = Set(manifest.items.filter { !$0.isDeleted }.map { $0.sha256 })
+        let blobsDir = blobsDirectory
+        let thumbsDir = thumbsDirectory
 
-        let hash = CryptoService.sha256Hex(of: rawData)
-        if manifest.items.contains(where: { $0.sha256 == hash && !$0.isDeleted }) {
-            return false
+        let prepared: (VaultItem, UIImage?)? = try await Task.detached(priority: .userInitiated) {
+            let hash = CryptoService.sha256Hex(of: rawData)
+            if existingHashes.contains(hash) { return nil }
+
+            let fm = FileManager.default
+            let tempURL = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+            try rawData.write(to: tempURL, options: .atomic)
+            defer { try? fm.removeItem(at: tempURL) }
+
+            let asset = AVURLAsset(url: tempURL)
+            let duration = CMTimeGetSeconds(asset.duration)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 300, height: 300)
+
+            var thumbData = Data()
+            var decodedThumb: UIImage? = nil
+            var width = 0
+            var height = 0
+            if let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+                let uiImage = UIImage(cgImage: cgImage)
+                width = cgImage.width
+                height = cgImage.height
+                thumbData = uiImage.jpegData(compressionQuality: 0.72) ?? Data()
+                decodedThumb = uiImage.preparingForDisplay() ?? uiImage
+            }
+
+            let id = UUID()
+            let encBlob = try CryptoService.encrypt(rawData, using: key)
+            try encBlob.write(to: blobsDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+            if !thumbData.isEmpty {
+                let encThumb = try CryptoService.encrypt(thumbData, using: key)
+                try encThumb.write(to: thumbsDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+            }
+
+            let item = VaultItem(
+                id: id,
+                mediaType: .video,
+                createdAt: createdAt,
+                importedAt: Date(),
+                originalFilename: filename,
+                sha256: hash,
+                byteSize: Int64(rawData.count),
+                albumIds: albumId.map { [$0] } ?? [],
+                isFavorite: false,
+                isDeleted: false,
+                deletedAt: nil,
+                width: width,
+                height: height,
+                duration: duration.isFinite ? duration : nil
+            )
+            return (item, decodedThumb)
+        }.value
+
+        guard let (item, decodedThumb) = prepared else { return false }
+        if let t = decodedThumb {
+            let cost = Int(t.size.width * t.size.height * 4)
+            thumbCache.setObject(t, forKey: item.id.uuidString as NSString, cost: cost)
         }
-
-        // Generate thumbnail from temp file, then immediately delete temp file
-        let tempURL = fileManager.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
-        try rawData.write(to: tempURL, options: .atomic)
-        defer { try? fileManager.removeItem(at: tempURL) }
-
-        let asset = AVURLAsset(url: tempURL)
-        let duration = CMTimeGetSeconds(asset.duration)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 320, height: 320)
-
-        var thumbData = Data()
-        var width = 0
-        var height = 0
-        if let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) {
-            let uiImage = UIImage(cgImage: cgImage)
-            width = cgImage.width
-            height = cgImage.height
-            thumbData = uiImage.jpegData(compressionQuality: 0.75) ?? Data()
-        }
-
-        let id = UUID()
-        let encBlob = try CryptoService.encrypt(rawData, using: key)
-        try encBlob.write(to: blobsDirectory.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
-        if !thumbData.isEmpty {
-            let encThumb = try CryptoService.encrypt(thumbData, using: key)
-            try encThumb.write(to: thumbsDirectory.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
-        }
-
-        let item = VaultItem(
-            id: id,
-            mediaType: .video,
-            createdAt: createdAt,
-            importedAt: Date(),
-            originalFilename: filename,
-            sha256: hash,
-            byteSize: Int64(rawData.count),
-            albumIds: albumId.map { [$0] } ?? [],
-            isFavorite: false,
-            isDeleted: false,
-            deletedAt: nil,
-            width: width,
-            height: height,
-            duration: duration.isFinite ? duration : nil
-        )
-
         manifest.items.append(item)
         try saveManifest()
         return true
     }
 
-    // MARK: - In-Memory Decryption
+    // MARK: - 120fps Async Decryption + NSCache + Pre-Decoding
 
-    func thumbnail(for item: VaultItem) -> UIImage? {
-        if let cached = thumbnailCache[item.id] { return cached }
-        guard let key = masterKey else { return nil }
-        let url = thumbsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
-        guard let enc = try? Data(contentsOf: url),
-              let plain = try? CryptoService.decrypt(enc, using: key),
-              let image = UIImage(data: plain) else {
-            return nil
+    func cachedThumbnail(for id: UUID) -> UIImage? {
+        thumbCache.object(forKey: id.uuidString as NSString)
+    }
+
+    func loadThumbnailAsync(for item: VaultItem) async -> UIImage? {
+        let cacheKey = item.id.uuidString as NSString
+        if let cached = thumbCache.object(forKey: cacheKey) {
+            return cached
         }
-        thumbnailCache[item.id] = image
-        return image
+        guard let key = activeKey else { return nil }
+        let url = thumbsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
+
+        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled,
+                  let enc = try? Data(contentsOf: url),
+                  let plain = try? CryptoService.decrypt(enc, using: key),
+                  let raw = UIImage(data: plain) else {
+                return nil
+            }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+
+        if let image = decoded {
+            let cost = Int(image.size.width * image.size.height * 4)
+            thumbCache.setObject(image, forKey: cacheKey, cost: cost)
+        }
+        return decoded
+    }
+
+    func cachedFullImage(for id: UUID) -> UIImage? {
+        fullImageCache.object(forKey: id.uuidString as NSString)
+    }
+
+    func loadFullImageAsync(for item: VaultItem) async -> UIImage? {
+        let cacheKey = item.id.uuidString as NSString
+        if let cached = fullImageCache.object(forKey: cacheKey) {
+            return cached
+        }
+        guard let key = activeKey else { return nil }
+        let url = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
+
+        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled,
+                  let enc = try? Data(contentsOf: url),
+                  let plain = try? CryptoService.decrypt(enc, using: key),
+                  let raw = UIImage(data: plain) else {
+                return nil
+            }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+
+        if let image = decoded {
+            let cost = Int(image.size.width * image.size.height * 4)
+            fullImageCache.setObject(image, forKey: cacheKey, cost: cost)
+        }
+        return decoded
+    }
+
+    func prefetchNeighbors(around currentId: UUID, in items: [VaultItem]) {
+        guard let idx = items.firstIndex(where: { $0.id == currentId }) else { return }
+        let neighborIndices = [idx - 1, idx + 1].filter { items.indices.contains($0) }
+        for nIdx in neighborIndices {
+            let item = items[nIdx]
+            guard item.mediaType == .photo, cachedFullImage(for: item.id) == nil else { continue }
+            Task(priority: .utility) {
+                _ = await self.loadFullImageAsync(for: item)
+            }
+        }
     }
 
     func decryptedImage(for item: VaultItem) -> UIImage? {
+        if let cached = cachedFullImage(for: item.id) { return cached }
         guard let data = decryptedBlob(for: item) else { return nil }
         return UIImage(data: data)
     }
 
     func decryptedBlob(for item: VaultItem) -> Data? {
-        guard let key = masterKey else { return nil }
+        guard let key = activeKey else { return nil }
         let url = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
         guard let enc = try? Data(contentsOf: url),
               let plain = try? CryptoService.decrypt(enc, using: key) else {
@@ -461,15 +652,24 @@ final class VaultStore: ObservableObject {
         return plain
     }
 
-    func temporaryVideoURL(for item: VaultItem) -> URL? {
-        guard item.mediaType == .video, let data = decryptedBlob(for: item) else { return nil }
-        let tempURL = fileManager.temporaryDirectory.appendingPathComponent("pb_play_\(item.id.uuidString).mp4")
-        do {
-            try data.write(to: tempURL, options: .atomic)
-            return tempURL
-        } catch {
-            return nil
-        }
+    func temporaryVideoURLAsync(for item: VaultItem) async -> URL? {
+        guard item.mediaType == .video, let key = activeKey else { return nil }
+        let url = blobsDirectory.appendingPathComponent("\(item.id.uuidString).enc")
+        let itemId = item.id.uuidString
+
+        return await Task.detached(priority: .userInitiated) {
+            guard let enc = try? Data(contentsOf: url),
+                  let plain = try? CryptoService.decrypt(enc, using: key) else {
+                return nil
+            }
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("pb_play_\(itemId).mp4")
+            do {
+                try plain.write(to: tempURL, options: .atomic)
+                return tempURL
+            } catch {
+                return nil
+            }
+        }.value
     }
 
     func wipeTemporaryVideo(at url: URL?) {
@@ -506,7 +706,8 @@ final class VaultStore: ObservableObject {
         for id in ids {
             try? fileManager.removeItem(at: blobsDirectory.appendingPathComponent("\(id.uuidString).enc"))
             try? fileManager.removeItem(at: thumbsDirectory.appendingPathComponent("\(id.uuidString).enc"))
-            thumbnailCache.removeValue(forKey: id)
+            thumbCache.removeObject(forKey: id.uuidString as NSString)
+            fullImageCache.removeObject(forKey: id.uuidString as NSString)
         }
         manifest.items.removeAll { ids.contains($0.id) }
         try? saveManifest()
@@ -556,14 +757,14 @@ final class VaultStore: ObservableObject {
 
         var exported = 0
         for item in items {
-            if item.mediaType == .photo, let image = decryptedImage(for: item) {
+            if item.mediaType == .photo, let image = await loadFullImageAsync(for: item) {
                 do {
                     try await PHPhotoLibrary.shared().performChanges {
                         PHAssetChangeRequest.creationRequestForAsset(from: image)
                     }
                     exported += 1
                 } catch {}
-            } else if item.mediaType == .video, let tempURL = temporaryVideoURL(for: item) {
+            } else if item.mediaType == .video, let tempURL = await temporaryVideoURLAsync(for: item) {
                 do {
                     try await PHPhotoLibrary.shared().performChanges {
                         PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: tempURL)
@@ -590,7 +791,7 @@ final class VaultStore: ObservableObject {
     // MARK: - Local Encrypted ZIP Backup & Restore
 
     func buildEncryptedZipBackup(password: String) throws -> Data {
-        guard let key = masterKey else { throw CryptoError.decryptionFailed }
+        guard let key = activeKey else { throw CryptoError.decryptionFailed }
         guard !manifest.items.isEmpty else { throw ZipBackupError.emptyBackup }
 
         var mediaBlobs: [(UUID, Data)] = []
@@ -618,7 +819,7 @@ final class VaultStore: ObservableObject {
     }
 
     func restoreFromEncryptedZip(zipData: Data, password: String) throws -> BackupRestoreSummary {
-        guard let key = masterKey else { throw CryptoError.decryptionFailed }
+        guard let key = activeKey else { throw CryptoError.decryptionFailed }
         let (backupManifest, mediaMap, thumbMap) = try ZipBackupService.extractEncryptedZip(
             zipData: zipData,
             password: password
@@ -687,6 +888,6 @@ extension UIImage {
         let resized = renderer.image { _ in
             draw(in: CGRect(origin: .zero, size: targetSize))
         }
-        return resized.jpegData(compressionQuality: 0.75)
+        return resized.jpegData(compressionQuality: 0.72)
     }
 }

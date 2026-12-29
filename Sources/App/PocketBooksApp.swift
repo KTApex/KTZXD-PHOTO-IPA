@@ -19,6 +19,10 @@ struct PocketBooksApp: App {
     @StateObject private var vault = VaultStore()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -42,6 +46,14 @@ struct PocketBooksApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
                 if vault.isUnlocked && vault.manifest.settings.shakeToLock {
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                    vault.lock()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                if vault.isUnlocked
+                    && vault.manifest.settings.flipFaceDownToLock
+                    && UIDevice.current.orientation == .faceDown {
                     UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     vault.lock()
                 }

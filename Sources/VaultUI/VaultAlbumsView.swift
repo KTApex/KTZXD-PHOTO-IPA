@@ -102,6 +102,43 @@ struct VaultAlbumsView: View {
     }
 }
 
+private struct TrashGridCell: View {
+    @EnvironmentObject var vault: VaultStore
+    let item: VaultItem
+    @State private var thumb: UIImage? = nil
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(.secondarySystemBackground))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let img = thumb ?? vault.cachedThumbnail(for: item.id) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottom) {
+                Text("\(item.daysUntilPermanentDelete)d left")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.6))
+                    .clipShape(Capsule())
+                    .padding(4)
+            }
+            .task(id: item.id) {
+                if let cached = vault.cachedThumbnail(for: item.id) {
+                    thumb = cached
+                } else {
+                    thumb = await vault.loadThumbnailAsync(for: item)
+                }
+            }
+    }
+}
+
 struct RecentlyDeletedView: View {
     @EnvironmentObject var vault: VaultStore
     @State private var showEmptyConfirm: Bool = false
@@ -127,39 +164,19 @@ struct RecentlyDeletedView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(vault.deletedItems) { item in
-                            ZStack(alignment: .bottom) {
-                                if let thumb = vault.thumbnail(for: item) {
-                                    Image(uiImage: thumb)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .aspectRatio(1, contentMode: .fill)
-                                        .clipped()
-                                } else {
-                                    Color(.secondarySystemBackground)
-                                        .aspectRatio(1, contentMode: .fit)
+                            TrashGridCell(item: item)
+                                .contextMenu {
+                                    Button {
+                                        vault.restoreFromTrash([item.id])
+                                    } label: {
+                                        Label("Recover", systemImage: "arrow.uturn.backward")
+                                    }
+                                    Button(role: .destructive) {
+                                        vault.permanentlyDelete([item.id])
+                                    } label: {
+                                        Label("Delete Permanently", systemImage: "trash")
+                                    }
                                 }
-
-                                Text("\(item.daysUntilPermanentDelete)d left")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.6))
-                                    .clipShape(Capsule())
-                                    .padding(4)
-                            }
-                            .contextMenu {
-                                Button {
-                                    vault.restoreFromTrash([item.id])
-                                } label: {
-                                    Label("Recover", systemImage: "arrow.uturn.backward")
-                                }
-                                Button(role: .destructive) {
-                                    vault.permanentlyDelete([item.id])
-                                } label: {
-                                    Label("Delete Permanently", systemImage: "trash")
-                                }
-                            }
                         }
                     }
                 }

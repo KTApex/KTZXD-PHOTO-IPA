@@ -13,6 +13,7 @@ struct VaultMediaViewerView: View {
     @State private var showChrome: Bool = true
     @State private var showInfoSheet: Bool = false
     @State private var toastText: String? = nil
+    @State private var dragDismissOffset: CGFloat = 0
 
     init(items: [VaultItem], initialItem: VaultItem, onStartSlideshow: @escaping () -> Void) {
         self.items = items
@@ -25,27 +26,54 @@ struct VaultMediaViewerView: View {
         vault.manifest.items.first(where: { $0.id == currentId }) ?? items.first(where: { $0.id == currentId })
     }
 
+    private var backgroundOpacity: Double {
+        max(0.25, 1.0 - Double(abs(dragDismissOffset) / 300.0))
+    }
+
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black
+                .opacity(backgroundOpacity)
+                .ignoresSafeArea()
 
             TabView(selection: $currentId) {
                 ForEach(items) { item in
-                    MediaPageView(item: item)
-                        .environmentObject(vault)
-                        .tag(item.id)
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.2)) {
+                    MediaPageView(
+                        item: item,
+                        onToggleChrome: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
                                 showChrome.toggle()
                             }
+                        },
+                        onVerticalDragChanged: { dy in
+                            dragDismissOffset = dy
+                        },
+                        onVerticalDragEnded: { dy in
+                            if dy > 110 {
+                                dismiss()
+                            } else {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    dragDismissOffset = 0
+                                }
+                            }
                         }
+                    )
+                    .environmentObject(vault)
+                    .tag(item.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .offset(y: dragDismissOffset)
             .ignoresSafeArea()
+            .onAppear {
+                vault.prefetchNeighbors(around: currentId, in: items)
+            }
+            .onChange(of: currentId) { newId in
+                vault.prefetchNeighbors(around: newId, in: items)
+            }
 
-            if showChrome {
-                VStack {
+            if showChrome && dragDismissOffset == 0 {
+                VStack(spacing: 0) {
                     topBar
                     Spacer()
                     if let toast = toastText {
@@ -54,9 +82,12 @@ struct VaultMediaViewerView: View {
                             .foregroundColor(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.black.opacity(0.7))
+                            .background(Color.black.opacity(0.75))
                             .clipShape(Capsule())
                             .padding(.bottom, 8)
+                    }
+                    if items.count > 1 {
+                        scrubberStrip
                     }
                     bottomBar
                 }
@@ -70,6 +101,37 @@ struct VaultMediaViewerView: View {
         }
     }
 
+    // MARK: - iPhone Photos Style Bottom Thumbnail Scrubber
+
+    private var scrubberStrip: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 4) {
+                    ForEach(items) { item in
+                        ScrubberThumbCell(item: item, isCurrent: item.id == currentId)
+                            .id(item.id)
+                            .onTapGesture {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                currentId = item.id
+                            }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            .frame(height: 56)
+            .background(Color.black.opacity(0.45))
+            .onChange(of: currentId) { newId in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(newId, anchor: .center)
+                }
+            }
+            .onAppear {
+                proxy.scrollTo(currentId, anchor: .center)
+            }
+        }
+    }
+
     private var topBar: some View {
         HStack {
             Button {
@@ -79,7 +141,7 @@ struct VaultMediaViewerView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundColor(.white)
                     .padding(10)
-                    .background(Color.black.opacity(0.45))
+                    .background(Color.black.opacity(0.5))
                     .clipShape(Circle())
             }
             Spacer()
@@ -96,7 +158,7 @@ struct VaultMediaViewerView: View {
                     .font(.title3)
                     .foregroundColor(.white)
                     .padding(10)
-                    .background(Color.black.opacity(0.45))
+                    .background(Color.black.opacity(0.5))
                     .clipShape(Circle())
             }
         }
@@ -120,6 +182,7 @@ struct VaultMediaViewerView: View {
 
             Button {
                 guard let item = currentItem else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 vault.toggleFavorite(item)
             } label: {
                 Image(systemName: (currentItem?.isFavorite ?? false) ? "heart.fill" : "heart")
@@ -152,38 +215,117 @@ struct VaultMediaViewerView: View {
     }
 }
 
+private struct ScrubberThumbCell: View {
+    @EnvironmentObject var vault: VaultStore
+    let item: VaultItem
+    let isCurrent: Bool
+    @State private var thumb: UIImage? = nil
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.12))
+            .frame(width: isCurrent ? 44 : 30, height: 42)
+            .overlay {
+                if let img = thumb ?? vault.cachedThumbnail(for: item.id) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(isCurrent ? Color.white : Color.clear, lineWidth: 2)
+            )
+            .animation(.easeOut(duration: 0.15), value: isCurrent)
+            .task(id: item.id) {
+                if let cached = vault.cachedThumbnail(for: item.id) {
+                    thumb = cached
+                } else {
+                    thumb = await vault.loadThumbnailAsync(for: item)
+                }
+            }
+    }
+}
+
 private struct MediaPageView: View {
     @EnvironmentObject var vault: VaultStore
     let item: VaultItem
+    let onToggleChrome: () -> Void
+    let onVerticalDragChanged: (CGFloat) -> Void
+    let onVerticalDragEnded: (CGFloat) -> Void
 
-    @State private var image: UIImage? = nil
+    @State private var fullImage: UIImage? = nil
     @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
     @State private var player: AVPlayer? = nil
     @State private var tempVideoURL: URL? = nil
 
     var body: some View {
         Group {
             if item.mediaType == .photo {
-                if let uiImage = image {
-                    Image(uiImage: uiImage)
+                if let displayImg = fullImage ?? vault.cachedFullImage(for: item.id) ?? vault.cachedThumbnail(for: item.id) {
+                    Image(uiImage: displayImg)
                         .resizable()
                         .scaledToFit()
                         .scaleEffect(scale)
+                        .offset(offset)
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { value in
-                                    scale = min(max(1.0, value), 4.0)
+                                    scale = min(max(1.0, lastScale * value), 5.0)
                                 }
                                 .onEnded { _ in
-                                    if scale < 1.15 {
-                                        withAnimation { scale = 1.0 }
+                                    if scale < 1.08 {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                            scale = 1.0
+                                            lastScale = 1.0
+                                            offset = .zero
+                                            lastOffset = .zero
+                                        }
+                                    } else {
+                                        lastScale = scale
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    if scale > 1.02 {
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    } else if value.translation.height > 15 && abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                                        onVerticalDragChanged(value.translation.height)
+                                    }
+                                }
+                                .onEnded { value in
+                                    if scale > 1.02 {
+                                        lastOffset = offset
+                                    } else {
+                                        onVerticalDragEnded(value.translation.height)
                                     }
                                 }
                         )
                         .onTapGesture(count: 2) {
-                            withAnimation {
-                                scale = scale > 1.0 ? 1.0 : 2.5
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                if scale > 1.02 {
+                                    scale = 1.0
+                                    lastScale = 1.0
+                                    offset = .zero
+                                    lastOffset = .zero
+                                } else {
+                                    scale = 2.6
+                                    lastScale = 2.6
+                                }
                             }
+                        }
+                        .onTapGesture(count: 1) {
+                            onToggleChrome()
                         }
                 } else {
                     ProgressView().tint(.white)
@@ -196,10 +338,10 @@ private struct MediaPageView: View {
                 }
             }
         }
-        .onAppear {
+        .task(id: item.id) {
             if item.mediaType == .photo {
-                image = vault.decryptedImage(for: item)
-            } else if let url = vault.temporaryVideoURL(for: item) {
+                fullImage = await vault.loadFullImageAsync(for: item)
+            } else if let url = await vault.temporaryVideoURLAsync(for: item) {
                 tempVideoURL = url
                 player = AVPlayer(url: url)
             }
@@ -209,7 +351,11 @@ private struct MediaPageView: View {
             player = nil
             vault.wipeTemporaryVideo(at: tempVideoURL)
             tempVideoURL = nil
-            image = nil
+            fullImage = nil
+            scale = 1.0
+            lastScale = 1.0
+            offset = .zero
+            lastOffset = .zero
         }
     }
 }

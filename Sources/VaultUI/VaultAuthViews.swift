@@ -76,16 +76,20 @@ struct PasscodeSheetView: View {
                     }
                 }
                 HStack(spacing: 22) {
-                    Button {
-                        Task {
-                            if await vault.unlockWithBiometrics() {
-                                dismiss()
+                    if vault.isBiometricsAllowed {
+                        Button {
+                            Task {
+                                if await vault.unlockWithBiometrics() {
+                                    dismiss()
+                                }
                             }
+                        } label: {
+                            Image(systemName: "faceid")
+                                .font(.title2)
+                                .frame(width: 72, height: 72)
                         }
-                    } label: {
-                        Image(systemName: "faceid")
-                            .font(.title2)
-                            .frame(width: 72, height: 72)
+                    } else {
+                        Color.clear.frame(width: 72, height: 72)
                     }
                     keypadButton("0")
                     Button {
