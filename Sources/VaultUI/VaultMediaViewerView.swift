@@ -40,6 +40,7 @@ struct VaultMediaViewerView: View {
                 ForEach(items) { item in
                     MediaPageView(
                         item: item,
+                        showChrome: showChrome,
                         onToggleChrome: {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 showChrome.toggle()
@@ -86,7 +87,7 @@ struct VaultMediaViewerView: View {
                             .clipShape(Capsule())
                             .padding(.bottom, 8)
                     }
-                    if items.count > 1 {
+                    if items.count > 1 && currentItem?.mediaType != .video {
                         scrubberStrip
                     }
                     bottomBar
@@ -253,6 +254,7 @@ private struct ScrubberThumbCell: View {
 private struct MediaPageView: View {
     @EnvironmentObject var vault: VaultStore
     let item: VaultItem
+    let showChrome: Bool
     let onToggleChrome: () -> Void
     let onVerticalDragChanged: (CGFloat) -> Void
     let onVerticalDragEnded: (CGFloat) -> Void
@@ -334,6 +336,8 @@ private struct MediaPageView: View {
             } else {
                 if let player = player {
                     VideoPlayer(player: player)
+                        .padding(.top, showChrome ? 58 : 0)
+                        .padding(.bottom, showChrome ? 62 : 0)
                 } else {
                     ProgressView().tint(.white)
                 }
