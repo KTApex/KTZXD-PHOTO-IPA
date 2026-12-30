@@ -200,6 +200,25 @@ struct VaultVoiceMemo: Identifiable, Codable, Equatable, Hashable {
     let createdAt: Date
 }
 
+struct VaultMusicTrack: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var title: String
+    var artist: String
+    let originalFilename: String
+    let fileExtension: String
+    let duration: Double
+    let byteSize: Int64
+    let sha256: String
+    var playlistIds: [UUID]
+    let importedAt: Date
+}
+
+struct VaultPlaylist: Identifiable, Codable, Equatable, Hashable {
+    let id: UUID
+    var name: String
+    let createdAt: Date
+}
+
 struct VaultCalendarEvent: Identifiable, Codable, Equatable, Hashable {
     let id: UUID
     var title: String
@@ -343,6 +362,8 @@ struct VaultManifest: Codable {
     var documents: [VaultDocument] = []
     var contacts: [VaultContact] = []
     var voiceMemos: [VaultVoiceMemo] = []
+    var musicTracks: [VaultMusicTrack] = []
+    var playlists: [VaultPlaylist] = []
     var calendarEvents: [VaultCalendarEvent] = []
     var settings: VaultSettings = VaultSettings()
     var breakInAttempts: [BreakInAttempt] = []
@@ -358,6 +379,8 @@ struct VaultManifest: Codable {
         documents = try c.decodeIfPresent([VaultDocument].self, forKey: .documents) ?? []
         contacts = try c.decodeIfPresent([VaultContact].self, forKey: .contacts) ?? []
         voiceMemos = try c.decodeIfPresent([VaultVoiceMemo].self, forKey: .voiceMemos) ?? []
+        musicTracks = try c.decodeIfPresent([VaultMusicTrack].self, forKey: .musicTracks) ?? []
+        playlists = try c.decodeIfPresent([VaultPlaylist].self, forKey: .playlists) ?? []
         calendarEvents = try c.decodeIfPresent([VaultCalendarEvent].self, forKey: .calendarEvents) ?? []
         settings = try c.decodeIfPresent(VaultSettings.self, forKey: .settings) ?? VaultSettings()
         breakInAttempts = try c.decodeIfPresent([BreakInAttempt].self, forKey: .breakInAttempts) ?? []

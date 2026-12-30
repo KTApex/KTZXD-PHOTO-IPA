@@ -155,6 +155,8 @@ final class WiFiTransferServer: ObservableObject {
                 let imported: Bool
                 if lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") {
                     imported = try await vault.importVideoDataAsync(body, filename: filename)
+                } else if lower.hasSuffix(".mp3") || lower.hasSuffix(".m4a") || lower.hasSuffix(".wav") || lower.hasSuffix(".flac") || lower.hasSuffix(".aac") {
+                    imported = try await vault.importMusicDataAsync(body, filename: filename)
                 } else if lower.hasSuffix(".pdf") {
                     imported = try await vault.importDocumentDataAsync(body, filename: filename)
                 } else {

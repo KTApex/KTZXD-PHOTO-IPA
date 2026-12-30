@@ -44,6 +44,7 @@ final class VaultStore: ObservableObject {
     var thumbsDirectory: URL { activeDirectory.appendingPathComponent("thumbs", isDirectory: true) }
     var docsDirectory: URL { activeDirectory.appendingPathComponent("docs", isDirectory: true) }
     var audioDirectory: URL { activeDirectory.appendingPathComponent("audio", isDirectory: true) }
+    var musicDirectory: URL { activeDirectory.appendingPathComponent("music", isDirectory: true) }
     var intrudersDirectory: URL { realVaultDirectory.appendingPathComponent("intruders", isDirectory: true) }
     var manifestURL: URL { activeDirectory.appendingPathComponent("manifest.enc") }
 
@@ -65,6 +66,7 @@ final class VaultStore: ObservableObject {
             root.appendingPathComponent("thumbs", isDirectory: true),
             root.appendingPathComponent("docs", isDirectory: true),
             root.appendingPathComponent("audio", isDirectory: true),
+            root.appendingPathComponent("music", isDirectory: true),
             root.appendingPathComponent("intruders", isDirectory: true)
         ]
         for dir in dirs {

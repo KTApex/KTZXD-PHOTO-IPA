@@ -131,6 +131,110 @@ extension VaultStore {
         try? saveManifest()
     }
 
+    // MARK: - Encrypted Offline Music Vault & Playlists
+
+    @discardableResult
+    func importMusicDataAsync(_ rawData: Data, filename: String, playlistId: UUID? = nil) async throws -> Bool {
+        guard let key = activeKey else { return false }
+        let existingHashes = Set(manifest.musicTracks.map { $0.sha256 })
+        let musicDir = musicDirectory
+        let ext = (filename as NSString).pathExtension.lowercased()
+        let safeExt = ext.isEmpty ? "mp3" : ext
+
+        let prepared: VaultMusicTrack? = try await Task.detached(priority: .userInitiated) {
+            let hash = CryptoService.sha256Hex(of: rawData)
+            if existingHashes.contains(hash) { return nil }
+
+            let fm = FileManager.default
+            let temp = fm.temporaryDirectory.appendingPathComponent("pb_meta_\(UUID().uuidString).\(safeExt)")
+            try rawData.write(to: temp, options: .atomic)
+            defer { try? fm.removeItem(at: temp) }
+
+            let asset = AVURLAsset(url: temp)
+            let duration = CMTimeGetSeconds(asset.duration)
+            var title = (filename as NSString).deletingPathExtension
+            var artist = "Unknown Artist"
+            for item in asset.commonMetadata {
+                if item.commonKey == .commonKeyTitle, let s = item.stringValue, !s.isEmpty {
+                    title = s
+                } else if item.commonKey == .commonKeyArtist, let s = item.stringValue, !s.isEmpty {
+                    artist = s
+                }
+            }
+
+            let id = UUID()
+            let enc = try CryptoService.encrypt(rawData, using: key)
+            try enc.write(to: musicDir.appendingPathComponent("\(id.uuidString).enc"), options: .atomic)
+
+            return VaultMusicTrack(
+                id: id,
+                title: title,
+                artist: artist,
+                originalFilename: filename,
+                fileExtension: safeExt,
+                duration: duration.isFinite ? duration : 0,
+                byteSize: Int64(rawData.count),
+                sha256: hash,
+                playlistIds: playlistId.map { [$0] } ?? [],
+                importedAt: Date()
+            )
+        }.value
+
+        guard let track = prepared else { return false }
+        manifest.musicTracks.insert(track, at: 0)
+        try saveManifest()
+        return true
+    }
+
+    func temporaryMusicURLAsync(for track: VaultMusicTrack) async -> URL? {
+        guard let key = activeKey else { return nil }
+        let encURL = musicDirectory.appendingPathComponent("\(track.id.uuidString).enc")
+        let idStr = track.id.uuidString
+        let ext = track.fileExtension.isEmpty ? "mp3" : track.fileExtension
+        return await Task.detached(priority: .userInitiated) {
+            guard let enc = try? Data(contentsOf: encURL),
+                  let plain = try? CryptoService.decrypt(enc, using: key) else {
+                return nil
+            }
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("pb_track_\(idStr).\(ext)")
+            do {
+                try plain.write(to: temp, options: .atomic)
+                return temp
+            } catch {
+                return nil
+            }
+        }.value
+    }
+
+    func deleteMusicTrack(_ track: VaultMusicTrack) {
+        try? fileManager.removeItem(at: musicDirectory.appendingPathComponent("\(track.id.uuidString).enc"))
+        manifest.musicTracks.removeAll { $0.id == track.id }
+        try? saveManifest()
+    }
+
+    func createPlaylist(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        manifest.playlists.append(VaultPlaylist(id: UUID(), name: trimmed, createdAt: Date()))
+        try? saveManifest()
+    }
+
+    func deletePlaylist(_ playlist: VaultPlaylist) {
+        manifest.playlists.removeAll { $0.id == playlist.id }
+        for idx in manifest.musicTracks.indices {
+            manifest.musicTracks[idx].playlistIds.removeAll { $0 == playlist.id }
+        }
+        try? saveManifest()
+    }
+
+    func addTrack(_ track: VaultMusicTrack, to playlist: VaultPlaylist) {
+        guard let idx = manifest.musicTracks.firstIndex(where: { $0.id == track.id }) else { return }
+        if !manifest.musicTracks[idx].playlistIds.contains(playlist.id) {
+            manifest.musicTracks[idx].playlistIds.append(playlist.id)
+            try? saveManifest()
+        }
+    }
+
     // MARK: - HEVC 1080p Video Compression (Space Saver)
 
     func compressVideoToHEVCAsync(_ item: VaultItem) async throws -> Int64 {
